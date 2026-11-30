@@ -305,9 +305,9 @@ expect_deny "ownerReferences" "$M" c "$(newid)" "metax=ownerReferences: [{apiVer
 cy() { local f=$1; shift; pv "$@" | yq "$f" | as_sa create -f -; }
 expect_deny "extra annotation" "$M" cy '.metadata.annotations.x = "val"' "$(newid)"
 expect_deny "deletion-secret annotation with a value" "$M" cy '.metadata.annotations."volume.kubernetes.io/provisioner-deletion-secret-name" = "s"' "$(newid)"
-expect_deny "provisioned-by another driver" "$M" cy '.metadata.annotations."pv.kubernetes.io/provisioned-by" = "x"' "$(newid)"
+expect_deny "provisioned-by another driver" "$D" cy '.metadata.annotations."pv.kubernetes.io/provisioned-by" = "x"' "$(newid)"
 expect_deny "Block volumeMode" "$M" cy '.spec.volumeMode = "Block"' "$(newid)"
-expect_deny "without provisioned-by" "$M" cy 'del(.metadata.annotations."pv.kubernetes.io/provisioned-by")' "$(newid)"
+expect_deny "without provisioned-by" "$D" cy 'del(.metadata.annotations."pv.kubernetes.io/provisioned-by")' "$(newid)"
 expect_deny "volumeAttributesClassName" "$M" cy '.spec.volumeAttributesClassName = "x"' "$(newid)"
 expect_deny "claimRef to another kind" "$M" cy '.spec.claimRef.kind = "Pod"' "$(newid)"
 expect_deny "fsType" "$S" cy '.spec.csi.fsType = "ext4"' "$(newid)"
@@ -316,6 +316,9 @@ expect_deny "provisioner identity of another shape" "$S" \
   cy '.spec.csi.volumeAttributes."storage.kubernetes.io/csiProvisionerIdentity" = "x/../.."' "$(newid)"
 expect_deny "claim name that isn't a DNS name" "$N" c "$(newid)" "claim=../../arr"
 expect_deny "rsize outside the classes' values" "$O" cy '.spec.mountOptions += ["rsize=1"]' "$(newid)"
+expect_deny "without nfsvers=4.1" "$O" cy '.spec.mountOptions -= ["nfsvers=4.1"]' "$(newid)"
+expect_deny "claimRef with another apiVersion" "$M" cy '.spec.claimRef.apiVersion = "evil/v9"' "$(newid)"
+expect_deny "claimRef with a fieldPath" "$M" cy '.spec.claimRef.fieldPath = "spec"' "$(newid)"
 expect_deny "no storageClassName" "$C" cy 'del(.spec.storageClassName)' "$(newid)"
 expect_deny "no share attribute" "$S" cy 'del(.spec.csi.volumeAttributes.share)' "$(newid)"
 expect_deny "extra finalizer" "$M" c "$(newid)" "fin=[$FZ, x/y]"
@@ -327,7 +330,8 @@ expect_deny "change reclaimPolicy" "$U" mp "$P" '{"spec":{"persistentVolumeRecla
 expect_deny "repoint claimRef" "$U" mp "$P" '{"spec":{"claimRef":{"namespace":"evil","name":"take"}}}'
 expect_deny "mountOptions" "$U" mp "$P" '{"spec":{"mountOptions":["nolock"]}}'
 expect_deny "add label" "$U" mp "$P" '{"metadata":{"labels":{"x":"y"}}}'
-expect_deny "change annotation" "$U" mp "$P" '{"metadata":{"annotations":{"pv.kubernetes.io/provisioned-by":"x"}}}'
+expect_deny "change annotation" "$U" mp "$P" '{"metadata":{"annotations":{"x":"y"}}}'
+expect_deny "change provisioned-by" "$D" mp "$P" '{"metadata":{"annotations":{"pv.kubernetes.io/provisioned-by":"x"}}}'
 expect_deny "strip pv-protection" "$F" as_sa patch pv "$P" --type=strategic -p '{"metadata":{"$deleteFromPrimitiveList/finalizers":["kubernetes.io/pv-protection"]}}'
 expect_deny "add another finalizer" "$F" as_sa patch pv "$P" --type=strategic -p '{"metadata":{"finalizers":["x/y"]}}'
 expect_deny "add own finalizer to a Retain PV" "$A" fz_add "$P"
@@ -338,6 +342,11 @@ pv "$(newid)" name=avail2 share=/volume1/kubernetes-fast sc=nfs-holocron-fast po
 kubectl delete pv avail2 --wait=false >/dev/null
 expect_deny "remove own finalizer from a deleting PV that is not Released" "$A" fz_drop avail2
 expect_deny "finalizer on another driver's PV" "$D" fz_add syn
+# A static nfs.csi.k8s.io PV an admin made (no provisioned-by): not the SA's.
+pv "$(newid)" name=static-csi share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]" \
+  | yq 'del(.metadata.annotations."pv.kubernetes.io/provisioned-by") | del(.spec.claimRef)' | kubectl create -f - >/dev/null
+expect_deny "finalizer on a static NFS CSI PV" "$D" fz_add static-csi
+expect_deny "change generateName" "$U" mp "$P" '{"metadata":{"generateName":"evil-"}}'
 expect_deny "reclaimPolicy on another driver's PV" "$D" mp syn '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 expect_deny "reclaimPolicy on a static NFS PV" "$D" mp static-nfs '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 
@@ -353,6 +362,7 @@ pv "$(newid)" name=avail share=/volume1/kubernetes-fast sc=nfs-holocron-fast pol
 expect_deny "delete a Delete PV that is not Released" "$R" as_sa delete pv avail --wait=false
 expect_deny "delete another driver's PV" "$D" as_sa delete pv syn --wait=false
 expect_deny "delete a static NFS PV" "$D" as_sa delete pv static-nfs --wait=false
+expect_deny "delete a static NFS CSI PV" "$D" as_sa delete pv static-csi --wait=false
 
 echo "-- scope: other users are not affected"
 expect_allow "admin changes reclaimPolicy" kubectl patch pv syn --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'

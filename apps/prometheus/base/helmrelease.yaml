@@ -254,7 +254,8 @@ spec:
               # its finalizer (RBAC, as in BOW-903, or the admission policy)
               # or a driver whose DeleteVolume keeps failing. A PV deleted
               # while Bound waits for its claim under pv-protection, so it's
-              # skipped.
+              # skipped; a Delete PV deleted that way by mistake loses its
+              # data when the claim goes, with no alert.
               - alert: PersistentVolumeStuckTerminating
                 expr: >-
                   (time() - kube_persistentvolume_deletion_timestamp) > 1800
@@ -266,31 +267,35 @@ spec:
                 annotations:
                   summary: "PV {{ $labels.persistentvolume }} stuck terminating"
                   description: "PV {{ $labels.persistentvolume }} has been terminating for over 45 minutes. Check its provisioner's logs for finalizer or DeleteVolume errors."
-              # csi-nfs-controller-sa keeps writing PVs the admission policy
-              # rejects: a provisioner/driver/StorageClass change the policy
-              # doesn't allow yet, or probing with the controller's token
-              # (BOW-903). It needs two denials in 30 minutes, because a
-              # single one can be a stale informer cache in the provisioner,
-              # which retries and recovers. The apiserver creates the deny
-              # series at 1 on the first denial, which increase() can't see,
-              # so a series that is new and already at 2 counts too.
+              # The admission policy rejected csi-nfs-controller-sa's PV writes:
+              # a provisioner/driver/StorageClass change the policy doesn't
+              # allow yet, or probing with the controller's token (BOW-903).
+              # The counter goes up once per failed validation, and a write
+              # the policy wasn't built for fails several, so it needs two in
+              # 30 minutes across all apiservers. A stale informer cache in
+              # the provisioner fails one (the finalizer rule) and recovers on
+              # its own. The apiserver creates each deny series at its first
+              # count, which increase() can't see: a series with no samples
+              # in the hour before the window counts at its full value.
               - alert: NfsCsiControllerWriteDenied
                 expr: >-
-                  sum by (policy, instance) (
-                    increase(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[30m])
-                  ) >= 2
-                  or
-                  sum by (policy, instance) (
-                    apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
-                    unless
-                    apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"} offset 30m
+                  sum by (policy) (
+                    (
+                      increase(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[30m])
+                      unless
+                      (apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
+                        unless present_over_time(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[1h] offset 30m))
+                    )
+                    or
+                    (apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
+                      unless present_over_time(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[1h] offset 30m))
                   ) >= 2
                 keep_firing_for: 15m
                 labels:
                   severity: warning
                 annotations:
                   summary: "nfs-csi-controller-pv-scope keeps denying PV writes"
-                  description: "The admission policy denied repeated PV writes by csi-nfs-controller-sa on {{ $labels.instance }} within 30 minutes. Check the csi-nfs-controller logs and controller-pv-policy.yaml."
+                  description: "The admission policy failed {{ printf \"%.0f\" $value }} validations of PV writes by csi-nfs-controller-sa in 30 minutes. Check the csi-nfs-controller logs and controller-pv-policy.yaml."
           - name: flux.rules
             rules:
               # FluxCD reconciliation failure
