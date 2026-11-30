@@ -8,7 +8,8 @@
 # every write outside them must be denied by the policy. It also builds one
 # PV per NFS StorageClass, the way csi-provisioner would, from the rendered
 # storage-classes.yaml plus kubernetes-private's media-storage-classes.yaml
-# (PRIVATE_STORAGE_CLASSES, default ~/git/kubernetes-private/...), so a
+# (PRIVATE_STORAGE_CLASSES, default ~/git/kubernetes-private/...; set it to
+# "none" to skip those classes, otherwise a missing file fails), so a
 # class change the policy doesn't allow fails here. It never uses your
 # kubeconfig or any real cluster. Re-run it after changing an NFS
 # StorageClass or the policy, and after every Kubernetes minor upgrade. It
@@ -21,7 +22,10 @@ set -euo pipefail
 for t in docker kubectl kustomize yq uuidgen; do
   command -v "$t" >/dev/null || { echo "SETUP FAILED: needs $t"; exit 1; }
 done
-yq --version 2>&1 | grep -q mikefarah || { echo "SETUP FAILED: needs mikefarah yq v4"; exit 1; }
+yq --version 2>&1 | grep -qE 'mikefarah.* v4\.' || { echo "SETUP FAILED: needs mikefarah yq v4"; exit 1; }
+PRIV=${PRIVATE_STORAGE_CLASSES:-$HOME/git/kubernetes-private/clusters/korriban/infrastructure/storage/media-storage-classes.yaml}
+[ "$PRIV" = none ] || [ -f "$PRIV" ] \
+  || { echo "SETUP FAILED: $PRIV not found (PRIVATE_STORAGE_CLASSES=none skips those classes)"; exit 1; }
 
 IMAGE="${1:-rancher/k3s:v1.34.3-k3s1@sha256:71abd3a56f57884c62732e0e0d87606052cb5f8555b7db7e8e33c04570b8175c}"
 # It runs --privileged, so only accept a digest-pinned rancher/k3s image.
@@ -210,8 +214,8 @@ R="Released reclaimPolicy Delete PVs"; A="add its finalizer"; M="provisioner's m
 
 echo "-- one PV per NFS StorageClass, as csi-provisioner creates it"
 SCFILES=("$WORK/rendered.yaml")
-PRIV=${PRIVATE_STORAGE_CLASSES:-$HOME/git/kubernetes-private/clusters/korriban/infrastructure/storage/media-storage-classes.yaml}
-if [ -f "$PRIV" ]; then SCFILES+=("$PRIV"); else echo "note  $PRIV not found; its classes are not checked"; fi
+if [ "$PRIV" = none ]; then echo "note  PRIVATE_STORAGE_CLASSES=none: kubernetes-private classes not checked"
+else SCFILES+=("$PRIV"); fi
 yq ea -o json -I0 'select(.kind == "StorageClass" and .provisioner == "nfs.csi.k8s.io")' "${SCFILES[@]}" > "$WORK/scs.jsonl"
 [ -s "$WORK/scs.jsonl" ] || { echo "SETUP FAILED: no NFS StorageClasses rendered"; exit 1; }
 while IFS= read -r sc; do
@@ -222,7 +226,9 @@ echo "-- what csi-provisioner does"
 R1=$(newid); D1=$(newid); D2=$(newid)
 expect_allow "create Retain PV" c "$R1"
 expect_allow "create Delete PV (nfs-holocron-fast)" c "$D1" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete
-expect_allow "create Delete PV without its finalizer" c "$D2" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]"
+# A Delete PV without the finalizer, as the v3 provisioner made them
+# (pvc-554a5fa5 on korriban); csi-provisioner v6 always sets it at create.
+pv "$D2" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]" | kubectl create -f - >/dev/null
 expect_allow "remove own finalizer from a Retain PV" fz_drop "pvc-$R1"
 # A Bound Delete PV: the claim exists, so the PV binds to it.
 kubectl create -f - >/dev/null <<'EOF'
@@ -235,12 +241,16 @@ spec:
   resources: {requests: {storage: 1Gi}}
 EOF
 BU=$(kubectl get pvc real-claim -n default -o jsonpath='{.metadata.uid}')
-expect_allow "create Delete PV for a real claim" c "$BU" claim=real-claim share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]"
+expect_allow "create Delete PV for a real claim" c "$BU" claim=real-claim share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete
 wait_phase "pvc-$BU" Bound
+# Take the finalizer off as the admin, so the provisioner's add path runs.
+kubectl patch pv "pvc-$BU" --type=strategic -p "{\"metadata\":{\"\$deleteFromPrimitiveList/finalizers\":[\"$FZ\"]}}" >/dev/null
 # The patch lib v13 sends to add it: a two-way strategic merge from the cached PV.
 expect_allow "add own finalizer to a Bound Delete PV" as_sa patch pv "pvc-$BU" --type=strategic \
   -p "{\"metadata\":{\"\$setElementOrder/finalizers\":[\"kubernetes.io/pv-protection\",\"$FZ\"],\"finalizers\":[\"$FZ\"]}}"
 wait_phase "pvc-$D1" Released
+expect_deny "remove own finalizer from a Released Delete PV that is not deleting" \
+  "add its finalizer" fz_drop "pvc-$D1"
 expect_allow "delete a Released Delete PV" as_sa delete pv "pvc-$D1" --wait=false
 expect_allow "remove own finalizer from a deleting Released PV" fz_drop "pvc-$D1"
 # The 8 PVs BOW-903 unblocks: Delete on a Retain class, Released, already
@@ -250,7 +260,12 @@ pv "$X" share=/volume1/k8s-postgres sc=nfs-holocron-databases policy=Delete | ku
 wait_phase "pvc-$X" Released
 kubectl delete pv "pvc-$X" --wait=false >/dev/null
 expect_allow "delete a deleting Released Delete PV again" as_sa delete pv "pvc-$X" --wait=false
-expect_allow "remove own finalizer from it" fz_drop "pvc-$X"
+# Once the pv-protection controller has dropped its finalizer, only the
+# provisioner's is left, so lib v13's two-way merge sends finalizers: null.
+for _ in $(seq 1 30); do
+  [ "$(kubectl get pv "pvc-$X" -o jsonpath='{.metadata.finalizers}')" = "[\"$FZ\"]" ] && break; sleep 1
+done
+expect_allow "remove own finalizer from it (finalizers: null)" as_sa patch pv "pvc-$X" --type=strategic -p '{"metadata":{"finalizers":null}}'
 
 echo "-- creates outside the provisioner's shape"
 expect_deny "hostPath PV" "$D" raw "${HOSTPATH/probe/evil-hostpath}"
@@ -279,6 +294,9 @@ expect_deny "fast class on another share" "$C" c "$(newid)" sc=nfs-holocron-fast
 expect_deny "other class on the fast share" "$C" c "$(newid)" share=/volume1/kubernetes-fast
 expect_deny "class outside nfs-holocron-*" "$C" c "$(newid)" sc=synology-holocron-general
 expect_deny "unexpected mount option" "$O" c "$(newid)" mountopt=nolock
+expect_deny "Retain class on another class's share" "$C" c "$(newid)" share=/volume1/k8s-postgres
+expect_deny "Retain class on a media share root" "$C" c "$(newid)" share=/volume1/media sc=nfs-holocron-databases
+expect_deny "without its finalizer" "$M" c "$(newid)" "fin=[]"
 expect_deny "claimRef namespace differs from the attributes" "$N" c "$(newid)" claimns=victim
 expect_deny "labels" "$M" c "$(newid)" "metax=labels: {x: val}"
 expect_deny "ownerReferences" "$M" c "$(newid)" "metax=ownerReferences: [{apiVersion: v1, kind: ConfigMap, name: x, uid: 11111111-1111-1111-1111-111111111111}]"
@@ -287,6 +305,9 @@ expect_deny "extra annotation" "$M" cy '.metadata.annotations.x = "val"' "$(newi
 expect_deny "deletion-secret annotation with a value" "$M" cy '.metadata.annotations."volume.kubernetes.io/provisioner-deletion-secret-name" = "s"' "$(newid)"
 expect_deny "provisioned-by another driver" "$M" cy '.metadata.annotations."pv.kubernetes.io/provisioned-by" = "x"' "$(newid)"
 expect_deny "Block volumeMode" "$M" cy '.spec.volumeMode = "Block"' "$(newid)"
+expect_deny "without provisioned-by" "$M" cy 'del(.metadata.annotations."pv.kubernetes.io/provisioned-by")' "$(newid)"
+expect_deny "volumeAttributesClassName" "$M" cy '.spec.volumeAttributesClassName = "x"' "$(newid)"
+expect_deny "claimRef to another kind" "$M" cy '.spec.claimRef.kind = "Pod"' "$(newid)"
 expect_deny "no storageClassName" "$C" cy 'del(.spec.storageClassName)' "$(newid)"
 expect_deny "no share attribute" "$S" cy 'del(.spec.csi.volumeAttributes.share)' "$(newid)"
 expect_deny "extra finalizer" "$M" c "$(newid)" "fin=[$FZ, x/y]"
@@ -311,6 +332,11 @@ expect_deny "remove own finalizer from a deleting PV that is not Released" "$A" 
 expect_deny "finalizer on another driver's PV" "$D" fz_add syn
 expect_deny "reclaimPolicy on another driver's PV" "$D" mp syn '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 expect_deny "reclaimPolicy on a static NFS PV" "$D" mp static-nfs '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+
+# RBAC doesn't grant persistentvolumes/status; grant it here to reach the rule.
+kubectl create clusterrole pv-status --verb=get,patch --resource=persistentvolumes/status >/dev/null
+kubectl create clusterrolebinding pv-status --clusterrole=pv-status --serviceaccount=kube-system:csi-nfs-controller-sa >/dev/null
+expect_deny "patch the status subresource" "subresources" as_sa patch pv "$P" --subresource=status --type=merge -p '{"status":{"phase":"Available"}}'
 
 echo "-- deletes"
 expect_deny "delete a Retain NFS PV" "$R" as_sa delete pv "$P" --wait=false

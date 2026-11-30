@@ -105,18 +105,13 @@ kubectl get pvc -A
 
 #### Configuration
 
-```yaml
-# Storage Classes
-nfs-storage:
-  provisioner: nfs.csi.k8s.io
-  parameters:
-    server: "your-nfs-server-ip" # NFS server IP
-    share: "/mnt/nfs/kubernetes"
-  reclaimPolicy: Retain
-  mountOptions:
-    - hard
-    - nfsvers=4.1
-```
+The korriban classes are in
+`clusters/korriban/infrastructure/storage/nfs-csi/storage-classes.yaml`.
+The admission policy `controller-pv-policy.yaml` next to it only lets the
+NFS controller create PVs for classes named `nfs-holocron-*` on a
+`/volume1/<share>` export of holocron, with only `server` and `share`
+parameters and the mount options it lists. Run
+`nfs-csi/tests/pv-policy-test.sh` after adding or changing a class.
 
 #### Usage Examples
 

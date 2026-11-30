@@ -6,14 +6,14 @@
 # mounts an arbitrary NFS export or hostPath. This policy limits it to what
 # csi-provisioner v6 does:
 # - CREATE: an nfs.csi.k8s.io PV named pvc-<claimRef.uid> whose attributes
-#   describe that claim, mounting the subdirectory of that name on a
-#   holocron /volume1 share, with only the provisioner's metadata. The
-#   driver mounts from volumeAttributes (keys matched case-insensitively, so
-#   the key set is pinned) and deletes from volumeHandle, so both are
-#   pinned. Reclaim policy must match the storage class: Delete only for
-#   nfs-holocron-fast on its own share, Retain for every other
-#   nfs-holocron-* class, so a PV the SA creates can't make a retained or
-#   non-PV directory a deletion target.
+#   describe that claim, mounting the subdirectory of that name on its
+#   storage class's share, with the provisioner's metadata and finalizer
+#   and nothing else. The driver mounts from volumeAttributes (keys matched
+#   case-insensitively, so the key set is pinned) and deletes from
+#   volumeHandle, so both are pinned. Share and reclaim policy come from the
+#   class map below (only nfs-holocron-fast is Delete), so a PV the SA
+#   creates can't make a retained or non-PV directory a deletion target, or
+#   put a claim on another class's or a media share.
 # - UPDATE: add external-provisioner.volume.kubernetes.io/finalizer to a
 #   Bound Delete PV, or remove it from a Retain PV or a deleting Released
 #   one; nothing else may change.
@@ -24,8 +24,8 @@
 # (storage-classes.yaml here, media-storage-classes.yaml in
 # kubernetes-private) and to the provisioner and driver versions. Any of
 # these makes every new PV in the affected class fail admission until the
-# policy is updated: a class outside nfs-holocron-*, a Retain class switched
-# to Delete, a share outside /volume1, a mount option outside the list
+# policy is updated: a new class, a class whose share or reclaim policy
+# differs from the map below, a mount option outside the list
 # below, any parameter other than server and share (subDir, onDelete,
 # mountPermissions, secret params), dropping --extra-create-metadata, a
 # driver or provisioner release that changes the volume context, the
@@ -33,17 +33,29 @@
 # spec.capacity). tests/pv-policy-test.sh builds one PV per StorageClass, so
 # it catches the class changes; alert NfsCsiControllerWriteDenied catches
 # the rest in production.
-# Remaining gaps, which need a lookup of the claim (a webhook, BOW-904):
+# Remaining gaps, which need a lookup of the claim or of other PVs (a
+# webhook, BOW-904):
 # - the SA can create a PV pre-bound to any pending claim before its own
-#   provisioner does, leaving that claim on an empty directory (DoS);
-# - Retain classes are not pinned to their own share, only to /volume1;
-# - after an admin switches a single fast PV to Retain and deletes it, the
-#   SA can recreate it as Delete and have its directory removed;
-# - the SA can remove its finalizer from a deleting Released PV before
+#   provisioner does; the claim binds to a directory that doesn't exist and
+#   its pod fails to mount (DoS);
+# - a fast directory with no PV named after it can be deleted: the SA
+#   recreates pvc-<uid> as Delete with a claim that doesn't exist. That
+#   includes a fast PV an admin switched to Retain and deleted, and its
+#   data reattached under a PV with a different name, which is live. To
+#   rescue a fast volume, reattach it under its original PV name, or move
+#   the directory off /volume1/kubernetes-fast first;
+# - the SA can delete a Released Delete PV or remove its finalizer before
 #   DeleteVolume has run, leaving the directory orphaned;
 # - nothing limits how many PVs the SA creates.
-# The policy only contains a stolen token: code running in the controller
-# pod has a privileged NFS mount of its own.
+# None of these produce a denial, so NfsCsiControllerWriteDenied doesn't
+# see them.
+# Out of this policy's scope: the SA's cluster-wide update on
+# PersistentVolumeClaims (it can set volumeName on a pending claim or strip
+# kubernetes.io/pvc-protection; BOW-904). The policy only contains a stolen
+# token: code running in the controller pod has a privileged NFS mount of
+# its own. A single denial of a legitimate write can happen when the
+# provisioner acts on a stale informer cache (e.g. a claim deleted just
+# before it adds its finalizer); it retries and recovers.
 # Regression test: tests/pv-policy-test.sh (throwaway k3s).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -67,8 +79,20 @@ spec:
       expression: "'external-provisioner.volume.kubernetes.io/finalizer'"
     - name: attrs
       expression: "request.operation == 'CREATE' && has(object.spec.csi) ? object.spec.csi.?volumeAttributes.orValue({}) : {}"
-    - name: fast
-      expression: "request.operation == 'CREATE' && object.spec.?storageClassName.orValue('') == 'nfs-holocron-fast'"
+    # Each NFS StorageClass's share and reclaim policy (storage-classes.yaml
+    # here, media-storage-classes.yaml in kubernetes-private).
+    - name: classes
+      expression: >-
+        {'nfs-holocron-fast': ['/volume1/kubernetes-fast', 'Delete'],
+         'nfs-holocron-general': ['/volume1/kubernetes', 'Retain'],
+         'nfs-holocron-databases': ['/volume1/k8s-postgres', 'Retain'],
+         'nfs-holocron-backup': ['/volume1/kubernetes-backup', 'Retain'],
+         'nfs-holocron-config': ['/volume1/kubernetes-config', 'Retain'],
+         'nfs-holocron-arr': ['/volume1/arr', 'Retain']}
+    - name: cls
+      expression: >-
+        request.operation == 'CREATE' ?
+        variables.classes[?object.spec.?storageClassName.orValue('')].orValue(['', '']) : ['', '']
   validations:
     - expression: request.?subResource.orValue('') == ''
       message: csi-nfs-controller-sa may not write PV subresources
@@ -86,14 +110,18 @@ spec:
     - expression: >-
         request.operation != 'CREATE' || (
         !has(object.metadata.labels) && !has(object.metadata.ownerReferences) &&
+        variables.finalizer in object.metadata.?finalizers.orValue([]) &&
         object.metadata.?finalizers.orValue([]).all(f, f in [variables.finalizer, 'kubernetes.io/pv-protection']) &&
+        object.metadata.?annotations[?'pv.kubernetes.io/provisioned-by'].orValue('') == 'nfs.csi.k8s.io' &&
         object.metadata.?annotations.orValue({}).all(k, k == 'pv.kubernetes.io/provisioned-by' ?
           object.metadata.annotations[k] == 'nfs.csi.k8s.io' :
           k in ['volume.kubernetes.io/provisioner-deletion-secret-name',
                 'volume.kubernetes.io/provisioner-deletion-secret-namespace'] &&
           object.metadata.annotations[k] == '') &&
-        !has(object.spec.nodeAffinity) && object.spec.?volumeMode.orValue('Filesystem') == 'Filesystem')
-      message: a new NFS PV may only carry the provisioner's metadata, with no node affinity, as a filesystem
+        !has(object.spec.nodeAffinity) && object.spec.?volumeMode.orValue('Filesystem') == 'Filesystem' &&
+        !has(object.spec.volumeAttributesClassName) &&
+        object.spec.?claimRef.?kind.orValue('PersistentVolumeClaim') == 'PersistentVolumeClaim')
+      message: a new NFS PV must carry the provisioner's metadata and finalizer and nothing else, with no node affinity, as a filesystem
     - expression: >-
         request.operation != 'CREATE' || (
         variables.attrs.all(k, k in ['server', 'share', 'subdir',
@@ -110,9 +138,9 @@ spec:
       message: a new NFS PV must mount its own subdirectory on a holocron share, with no secret refs
     - expression: >-
         request.operation != 'CREATE' || (
-        object.spec.?storageClassName.orValue('').startsWith('nfs-holocron-') &&
-        variables.fast == (variables.attrs.?share.orValue('') == '/volume1/kubernetes-fast') &&
-        object.spec.persistentVolumeReclaimPolicy == (variables.fast ? 'Delete' : 'Retain'))
+        variables.cls[0] != '' &&
+        variables.attrs.?share.orValue('') == variables.cls[0] &&
+        object.spec.persistentVolumeReclaimPolicy == variables.cls[1])
       message: a new NFS PV's share and reclaim policy must match its storage class
     - expression: >-
         request.operation != 'CREATE' ||
