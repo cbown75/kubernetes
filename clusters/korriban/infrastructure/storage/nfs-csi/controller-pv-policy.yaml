@@ -1,0 +1,78 @@
+# csi-nfs-controller-sa holds cluster-wide create, patch and delete on
+# PersistentVolumes (csi-provisioner needs all three). RBAC can't narrow a
+# verb to one driver or one field, so without this policy the SA could
+# rewrite any PV: flip a Synology or static PV to reclaimPolicy Delete,
+# repoint claimRef, strip kubernetes.io/pv-protection, or create a PV that
+# mounts an arbitrary NFS export or hostPath. This policy limits it to what
+# the provisioner does:
+# - CREATE: an nfs.csi.k8s.io PV whose subdirectory on holocron is named
+#   after the PV, on one of the storage-class shares. The driver mounts from
+#   volumeAttributes and deletes from volumeHandle, so both are pinned.
+# - UPDATE: add or remove external-provisioner.volume.kubernetes.io/finalizer
+#   on an nfs.csi.k8s.io PV; nothing else may change.
+# - DELETE: nfs.csi.k8s.io PVs only.
+# Remaining gap: if a Retain PV object is deleted, its subdirectory stays on
+# the NAS, and the SA can create a PV with that name to reach or delete it.
+# Regression test: tests/pv-policy-test.sh (throwaway k3s).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nfs-csi-controller-pv-scope
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["persistentvolumes", "persistentvolumes/*"]
+  matchConditions:
+    - name: is-nfs-csi-controller
+      expression: request.userInfo.username == 'system:serviceaccount:kube-system:csi-nfs-controller-sa'
+  variables:
+    - name: pv
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: finalizer
+      expression: "'external-provisioner.volume.kubernetes.io/finalizer'"
+    - name: shares
+      expression: >-
+        ['/volume1/arr', '/volume1/k8s-postgres', '/volume1/kubernetes',
+        '/volume1/kubernetes-backup', '/volume1/kubernetes-config',
+        '/volume1/kubernetes-fast']
+  validations:
+    - expression: request.?subResource.orValue('') == ''
+      message: csi-nfs-controller-sa may not write PV subresources
+    - expression: >-
+        has(variables.pv.spec.csi) && variables.pv.spec.csi.driver == 'nfs.csi.k8s.io'
+      message: csi-nfs-controller-sa may only write nfs.csi.k8s.io PVs
+    - expression: >-
+        request.operation != 'CREATE' || (
+        object.spec.csi.?volumeAttributes.orValue({}).?server.orValue('') == 'holocron.home.cwbtech.net' &&
+        object.spec.csi.?volumeAttributes.orValue({}).?share.orValue('') in variables.shares &&
+        object.spec.csi.?volumeAttributes.orValue({}).?subdir.orValue('') == object.metadata.name &&
+        object.spec.csi.volumeHandle == 'holocron.home.cwbtech.net#' +
+          object.spec.csi.volumeAttributes['share'].substring(1) + '#' + object.metadata.name + '##' &&
+        object.spec.?storageClassName.orValue('').startsWith('nfs-holocron-'))
+      message: a new NFS PV must use its own subdirectory on a holocron storage-class share
+    - expression: >-
+        request.operation != 'UPDATE' || (
+        object.spec == oldObject.spec &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)
+      message: csi-nfs-controller-sa may only change finalizers on an existing PV
+    - expression: >-
+        request.operation != 'UPDATE' || (
+        object.metadata.?finalizers.orValue([]).all(f, f == variables.finalizer ||
+          f in oldObject.metadata.?finalizers.orValue([])) &&
+        oldObject.metadata.?finalizers.orValue([]).all(f, f == variables.finalizer ||
+          f in object.metadata.?finalizers.orValue([])))
+      message: csi-nfs-controller-sa may only add or remove its own finalizer
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nfs-csi-controller-pv-scope
+spec:
+  policyName: nfs-csi-controller-pv-scope
+  validationActions: ["Deny"]

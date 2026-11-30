@@ -111,6 +111,9 @@ spec:
             - "--leader-election"
             - "--leader-election-namespace=kube-system"
             - "--extra-create-metadata=true"
+            # DeleteVolume removes the subdirectory recursively over NFS; the
+            # 10s default cancels it on large volumes (upstream uses 1200s).
+            - "--timeout=1200s"
           env:
             - name: ADDRESS
               value: /csi/csi.sock
