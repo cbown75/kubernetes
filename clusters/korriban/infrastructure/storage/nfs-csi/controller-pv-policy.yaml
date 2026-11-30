@@ -15,16 +15,35 @@
 #   nfs-holocron-* class, so a PV the SA creates can't make a retained or
 #   non-PV directory a deletion target.
 # - UPDATE: add external-provisioner.volume.kubernetes.io/finalizer to a
-#   live Delete PV, or remove it from a Retain or deleting PV; nothing else
-#   may change.
-# - DELETE: Released nfs.csi.k8s.io PVs with reclaimPolicy Delete.
-# Coupled to the NFS StorageClasses here and in kubernetes-private: a new
-# class outside nfs-holocron-*, a Retain class switched to Delete, a subDir
-# or onDelete parameter (changes the handle), or a csi-resizer under this SA
-# (patches spec.capacity) all need this policy updated, or their PV writes
-# are denied.
-# Remaining gap: the SA can still create a Retain PV over an orphaned
-# pvc-<uuid> subdirectory and bind it to a claim to read it (BOW-904).
+#   Bound Delete PV, or remove it from a Retain PV or a deleting Released
+#   one; nothing else may change.
+# - DELETE: Released nfs.csi.k8s.io PVs with reclaimPolicy Delete. This only
+#   guards the API object: csi-provisioner runs DeleteVolume before it
+#   deletes the PV, so the data is protected by the CREATE and UPDATE pins.
+# failurePolicy is Fail, so this policy is coupled to the NFS StorageClasses
+# (storage-classes.yaml here, media-storage-classes.yaml in
+# kubernetes-private) and to the provisioner and driver versions. Any of
+# these makes every new PV in the affected class fail admission until the
+# policy is updated: a class outside nfs-holocron-*, a Retain class switched
+# to Delete, a share outside /volume1, a mount option outside the list
+# below, any parameter other than server and share (subDir, onDelete,
+# mountPermissions, secret params), dropping --extra-create-metadata, a
+# driver or provisioner release that changes the volume context, the
+# annotations or the handle, or a csi-resizer under this SA (it patches
+# spec.capacity). tests/pv-policy-test.sh builds one PV per StorageClass, so
+# it catches the class changes; alert NfsCsiControllerWriteDenied catches
+# the rest in production.
+# Remaining gaps, which need a lookup of the claim (a webhook, BOW-904):
+# - the SA can create a PV pre-bound to any pending claim before its own
+#   provisioner does, leaving that claim on an empty directory (DoS);
+# - Retain classes are not pinned to their own share, only to /volume1;
+# - after an admin switches a single fast PV to Retain and deletes it, the
+#   SA can recreate it as Delete and have its directory removed;
+# - the SA can remove its finalizer from a deleting Released PV before
+#   DeleteVolume has run, leaving the directory orphaned;
+# - nothing limits how many PVs the SA creates.
+# The policy only contains a stolen token: code running in the controller
+# pod has a privileged NFS mount of its own.
 # Regression test: tests/pv-policy-test.sh (throwaway k3s).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -114,17 +133,21 @@ spec:
         oldObject.metadata.?finalizers.orValue([]).all(f, f == variables.finalizer ||
           f in object.metadata.?finalizers.orValue([])))
       message: csi-nfs-controller-sa may only add or remove its own finalizer
-    # When csi-provisioner changes its finalizer: it adds it to a live Delete
-    # PV, and removes it from a Retain/Recycle PV or once the PV is deleting.
+    # When csi-provisioner (lib v13 handleProtectionFinalizer and
+    # deleteVolumeOperation) changes its finalizer: it adds it to a Bound
+    # Delete PV that isn't deleting, and removes it from a Retain/Recycle PV,
+    # or from a Released PV it has just deleted.
     - expression: >-
         request.operation != 'UPDATE' || (
         (!(variables.finalizer in object.metadata.?finalizers.orValue([])) ||
           variables.finalizer in oldObject.metadata.?finalizers.orValue([]) ||
-          (object.spec.persistentVolumeReclaimPolicy == 'Delete' && !has(object.metadata.deletionTimestamp))) &&
+          (object.spec.persistentVolumeReclaimPolicy == 'Delete' && !has(object.metadata.deletionTimestamp) &&
+           object.status.?phase.orValue('') == 'Bound')) &&
         (variables.finalizer in object.metadata.?finalizers.orValue([]) ||
           !(variables.finalizer in oldObject.metadata.?finalizers.orValue([])) ||
-          oldObject.spec.persistentVolumeReclaimPolicy != 'Delete' || has(oldObject.metadata.deletionTimestamp)))
-      message: csi-nfs-controller-sa may only add its finalizer to a live Delete PV, or remove it from a Retain or deleting PV
+          oldObject.spec.persistentVolumeReclaimPolicy != 'Delete' ||
+          (has(oldObject.metadata.deletionTimestamp) && oldObject.status.?phase.orValue('') == 'Released')))
+      message: csi-nfs-controller-sa may only add its finalizer to a Bound Delete PV, or remove it from a Retain PV or a deleting Released one
     - expression: >-
         request.operation != 'DELETE' || (oldObject.spec.persistentVolumeReclaimPolicy == 'Delete' &&
         oldObject.status.?phase.orValue('') == 'Released')

@@ -234,6 +234,26 @@ spec:
                 annotations:
                   summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} usage critical"
                   description: 'PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is {{ printf "%.2f" $value }}% full.'
+              # Provisioning failures of any kind, including PVs the
+              # nfs-csi-controller-pv-scope policy denies (BOW-903)
+              - alert: PersistentVolumeClaimPending
+                expr: kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} pending"
+                  description: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been Pending for 15 minutes. Check the provisioner logs for its storage class."
+              # csi-nfs-controller-sa wrote a PV the admission policy rejected:
+              # a provisioner/driver/StorageClass change the policy doesn't
+              # allow yet, or misuse of the controller's token (BOW-903)
+              - alert: NfsCsiControllerWriteDenied
+                expr: sum by (policy) (increase(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[10m])) > 0
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "nfs-csi-controller-pv-scope denied a PV write"
+                  description: "The admission policy denied {{ $value }} PV write(s) by csi-nfs-controller-sa in the last 10 minutes. Check the csi-nfs-controller logs and controller-pv-policy.yaml."
           - name: flux.rules
             rules:
               # FluxCD reconciliation failure

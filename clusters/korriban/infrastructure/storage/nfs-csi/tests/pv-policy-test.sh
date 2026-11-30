@@ -5,13 +5,23 @@
 # Starts a throwaway k3s in Docker with its own kubeconfig, loads the real
 # rendered controller ServiceAccount, RBAC and policy, then impersonates
 # csi-nfs-controller-sa: the PV writes csi-provisioner makes must pass, and
-# every write outside them must be denied by the policy. It never uses your
-# kubeconfig or any real cluster. Re-run it after every csi-provisioner major
-# bump and every Kubernetes minor upgrade.
+# every write outside them must be denied by the policy. It also builds one
+# PV per NFS StorageClass, the way csi-provisioner would, from the rendered
+# storage-classes.yaml plus kubernetes-private's media-storage-classes.yaml
+# (PRIVATE_STORAGE_CLASSES, default ~/git/kubernetes-private/...), so a
+# class change the policy doesn't allow fails here. It never uses your
+# kubeconfig or any real cluster. Re-run it after changing an NFS
+# StorageClass or the policy, and after every Kubernetes minor upgrade. It
+# can't see what a new provisioner or driver release writes: after a sidecar
+# bump, provision a real PVC (see the Renovate note).
 #
-# Needs: docker, kubectl, kustomize, yq. Run from anywhere:
+# Needs: docker, kubectl, kustomize, yq (mikefarah v4), uuidgen. Run from anywhere:
 #   clusters/korriban/infrastructure/storage/nfs-csi/tests/pv-policy-test.sh [k3s-image]
 set -euo pipefail
+for t in docker kubectl kustomize yq uuidgen; do
+  command -v "$t" >/dev/null || { echo "SETUP FAILED: needs $t"; exit 1; }
+done
+yq --version 2>&1 | grep -q mikefarah || { echo "SETUP FAILED: needs mikefarah yq v4"; exit 1; }
 
 IMAGE="${1:-rancher/k3s:v1.34.3-k3s1@sha256:71abd3a56f57884c62732e0e0d87606052cb5f8555b7db7e8e33c04570b8175c}"
 # It runs --privileged, so only accept a digest-pinned rancher/k3s image.
@@ -62,17 +72,17 @@ newid() { uuidgen | tr '[:upper:]' '[:lower:]'; }
 # named pvc-<uid> and pre-bound to a claim with that uid. Overrides: name,
 # server, share, subdir, handle, sc, driver, policy, extra (extra
 # volumeAttributes lines), secret (a nodePublishSecretRef), mountopt, fin
-# (finalizer list), claimns (claimRef namespace), metax / specx (extra lines
-# under metadata / spec).
+# (finalizer list), claim / claimns (claimRef name / namespace), metax /
+# specx (extra lines under metadata / spec).
 pv() {
   local uid=$1; shift
   local name=pvc-$uid server=holocron.home.cwbtech.net share=/volume1/kubernetes subdir=""
   local handle="" sc=nfs-holocron-general driver=nfs.csi.k8s.io policy=Retain extra="" secret="" mountopt=hard
-  local fin="[$FZ]" claimns=default metax="" specx=""
+  local fin="[$FZ]" claim=claim-$uid claimns=default metax="" specx=""
   local kv
   for kv in "$@"; do
     case ${kv%%=*} in
-      name|server|share|subdir|handle|sc|driver|policy|extra|secret|mountopt|fin|claimns|metax|specx) local "${kv%%=*}=${kv#*=}" ;;
+      name|server|share|subdir|handle|sc|driver|policy|extra|secret|mountopt|fin|claim|claimns|metax|specx) local "${kv%%=*}=${kv#*=}" ;;
       *) echo "pv: unknown override '$kv'" >&2; return 2 ;;
     esac
   done
@@ -96,7 +106,7 @@ spec:
   storageClassName: $sc
   volumeMode: Filesystem
   mountOptions: [$mountopt, nfsvers=4.1, rsize=131072, wsize=131072, timeo=600, retrans=2]
-  claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: $claimns, name: claim-$uid, uid: $uid}
+  claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: $claimns, name: $claim, uid: $uid}
 $( [ -n "$specx" ] && printf '  %s\n' "$specx")
   csi:
     driver: $driver
@@ -104,7 +114,7 @@ $( [ -n "$specx" ] && printf '  %s\n' "$specx")
 $( [ -n "$secret" ] && printf '    nodePublishSecretRef: {name: %s, namespace: kube-system}\n' "$secret")
     volumeAttributes:
       csi.storage.k8s.io/pv/name: $name
-      csi.storage.k8s.io/pvc/name: claim-$uid
+      csi.storage.k8s.io/pvc/name: $claim
       csi.storage.k8s.io/pvc/namespace: default
       storage.kubernetes.io/csiProvisionerIdentity: 1783305852370-7358-nfs.csi.k8s.io
       server: $server
@@ -120,13 +130,28 @@ raw() { as_sa create -f - <<<"$1"; }
 fz_drop() { as_sa patch pv "$1" --type=strategic -p "{\"metadata\":{\"\$deleteFromPrimitiveList/finalizers\":[\"$FZ\"]}}"; }
 fz_add() { as_sa patch pv "$1" --type=strategic -p "{\"metadata\":{\"finalizers\":[\"$FZ\"]}}"; }
 mp() { as_sa patch pv "$1" --type=merge -p "$2"; }
-# wait_released <pv>: a PV pre-bound to a claim that doesn't exist goes Released.
-wait_released() {
+# wait_phase <pv> <phase>: a PV pre-bound to a claim that doesn't exist goes
+# Released; one pre-bound to a real claim goes Bound.
+wait_phase() {
   local _
   for _ in $(seq 1 30); do
-    [ "$(kubectl get pv "$1" -o jsonpath='{.status.phase}')" = Released ] && return 0; sleep 1
+    [ "$(kubectl get pv "$1" -o jsonpath='{.status.phase}')" = "$2" ] && return 0; sleep 1
   done
-  echo "SETUP FAILED: $1 never became Released"; exit 1
+  echo "SETUP FAILED: $1 never became $2"; exit 1
+}
+# sc_case <StorageClass JSON>: the PV csi-provisioner creates for that class:
+# its share and parameters as volumeAttributes, its mount options and
+# reclaim policy, and the driver's handle format.
+sc_case() {
+  pv "$(newid)" | SC="$1" yq -o json '
+    env(SC) as $s |
+    .spec.storageClassName = $s.metadata.name |
+    .spec.persistentVolumeReclaimPolicy = ($s.reclaimPolicy // "Delete") |
+    .spec.mountOptions = ($s.mountOptions // []) |
+    .spec.csi.volumeAttributes = ((.spec.csi.volumeAttributes | del(.server) | del(.share)) *
+      ($s.parameters | with_entries(select(.key | test("^csi.storage.k8s.io/") | not)))) |
+    .spec.csi.volumeHandle = $s.parameters.server + "#" + ($s.parameters.share | sub("^/"; "")) +
+      "#" + .metadata.name + "##"' | as_sa create -f -
 }
 
 # expect_allow <label> <cmd...>
@@ -183,18 +208,49 @@ N="named pvc-<claimRef.uid>"; S="own subdirectory"; C="match its storage class"
 O="mount options"; D="nfs.csi.k8s.io PVs"; U="only change finalizers"; F="own finalizer"
 R="Released reclaimPolicy Delete PVs"; A="add its finalizer"; M="provisioner's metadata"
 
+echo "-- one PV per NFS StorageClass, as csi-provisioner creates it"
+SCFILES=("$WORK/rendered.yaml")
+PRIV=${PRIVATE_STORAGE_CLASSES:-$HOME/git/kubernetes-private/clusters/korriban/infrastructure/storage/media-storage-classes.yaml}
+if [ -f "$PRIV" ]; then SCFILES+=("$PRIV"); else echo "note  $PRIV not found; its classes are not checked"; fi
+yq ea -o json -I0 'select(.kind == "StorageClass" and .provisioner == "nfs.csi.k8s.io")' "${SCFILES[@]}" > "$WORK/scs.jsonl"
+[ -s "$WORK/scs.jsonl" ] || { echo "SETUP FAILED: no NFS StorageClasses rendered"; exit 1; }
+while IFS= read -r sc; do
+  expect_allow "class $(yq -p json '.metadata.name' <<<"$sc")" sc_case "$sc"
+done < "$WORK/scs.jsonl"
+
 echo "-- what csi-provisioner does"
 R1=$(newid); D1=$(newid); D2=$(newid)
-expect_allow "create Retain PV (nfs-holocron-general)" c "$R1"
-expect_allow "create Retain PV (nfs-holocron-databases)" c "$(newid)" share=/volume1/k8s-postgres sc=nfs-holocron-databases
-expect_allow "create Retain PV (nfs-holocron-backup)" c "$(newid)" share=/volume1/kubernetes-backup sc=nfs-holocron-backup
+expect_allow "create Retain PV" c "$R1"
 expect_allow "create Delete PV (nfs-holocron-fast)" c "$D1" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete
 expect_allow "create Delete PV without its finalizer" c "$D2" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]"
 expect_allow "remove own finalizer from a Retain PV" fz_drop "pvc-$R1"
-expect_allow "add own finalizer to a live Delete PV" fz_add "pvc-$D2"
-wait_released "pvc-$D1"
+# A Bound Delete PV: the claim exists, so the PV binds to it.
+kubectl create -f - >/dev/null <<'EOF'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: real-claim, namespace: default}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: nfs-holocron-fast
+  resources: {requests: {storage: 1Gi}}
+EOF
+BU=$(kubectl get pvc real-claim -n default -o jsonpath='{.metadata.uid}')
+expect_allow "create Delete PV for a real claim" c "$BU" claim=real-claim share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]"
+wait_phase "pvc-$BU" Bound
+# The patch lib v13 sends to add it: a two-way strategic merge from the cached PV.
+expect_allow "add own finalizer to a Bound Delete PV" as_sa patch pv "pvc-$BU" --type=strategic \
+  -p "{\"metadata\":{\"\$setElementOrder/finalizers\":[\"kubernetes.io/pv-protection\",\"$FZ\"],\"finalizers\":[\"$FZ\"]}}"
+wait_phase "pvc-$D1" Released
 expect_allow "delete a Released Delete PV" as_sa delete pv "pvc-$D1" --wait=false
-expect_allow "remove own finalizer while deleting" fz_drop "pvc-$D1"
+expect_allow "remove own finalizer from a deleting Released PV" fz_drop "pvc-$D1"
+# The 8 PVs BOW-903 unblocks: Delete on a Retain class, Released, already
+# deleting; the provisioner deletes them again, then drops its finalizer.
+X=$(newid)
+pv "$X" share=/volume1/k8s-postgres sc=nfs-holocron-databases policy=Delete | kubectl create -f - >/dev/null
+wait_phase "pvc-$X" Released
+kubectl delete pv "pvc-$X" --wait=false >/dev/null
+expect_allow "delete a deleting Released Delete PV again" as_sa delete pv "pvc-$X" --wait=false
+expect_allow "remove own finalizer from it" fz_drop "pvc-$X"
 
 echo "-- creates outside the provisioner's shape"
 expect_deny "hostPath PV" "$D" raw "${HOSTPATH/probe/evil-hostpath}"
@@ -206,8 +262,13 @@ expect_deny "subdir not the PV name" "$S" c "$(newid)" subdir=pvc-other
 expect_deny "another server" "$S" c "$(newid)" server=10.0.0.9
 expect_deny "share outside /volume1" "$S" c "$(newid)" share=/volume2/data
 expect_deny "share with a path segment" "$S" c "$(newid)" share=/volume1/kubernetes/..
-expect_deny "handle points at another share" "$S" c "$(newid)" "handle=holocron.home.cwbtech.net#volume1/k8s-postgres#pvc-x##"
-expect_deny "handle with an onDelete field" "$S" c "$(newid)" "handle=x"
+H=$(newid)
+expect_deny "fast PV whose handle deletes on a Retain share" "$S" c "$H" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete \
+  "handle=holocron.home.cwbtech.net#volume1/k8s-postgres#pvc-$H##"
+H=$(newid)
+expect_deny "handle with an onDelete field" "$S" c "$H" "handle=holocron.home.cwbtech.net#volume1/kubernetes#pvc-$H##delete"
+H=$(newid)
+expect_deny "handle with a uuid field" "$S" c "$H" "handle=holocron.home.cwbtech.net#volume1/kubernetes#pvc-$H#$(newid)#"
 expect_deny "case-variant Share key" "$S" c "$(newid)" "extra=Share: /volume2/data"
 expect_deny "case-variant SubDir key" "$S" c "$(newid)" "extra=SubDir: ../.."
 expect_deny "mountOptions volumeAttribute" "$S" c "$(newid)" "extra=mountOptions: nolock"
@@ -226,6 +287,8 @@ expect_deny "extra annotation" "$M" cy '.metadata.annotations.x = "val"' "$(newi
 expect_deny "deletion-secret annotation with a value" "$M" cy '.metadata.annotations."volume.kubernetes.io/provisioner-deletion-secret-name" = "s"' "$(newid)"
 expect_deny "provisioned-by another driver" "$M" cy '.metadata.annotations."pv.kubernetes.io/provisioned-by" = "x"' "$(newid)"
 expect_deny "Block volumeMode" "$M" cy '.spec.volumeMode = "Block"' "$(newid)"
+expect_deny "no storageClassName" "$C" cy 'del(.spec.storageClassName)' "$(newid)"
+expect_deny "no share attribute" "$S" cy 'del(.spec.csi.volumeAttributes.share)' "$(newid)"
 expect_deny "extra finalizer" "$M" c "$(newid)" "fin=[$FZ, x/y]"
 expect_deny "nodeAffinity" "$M" c "$(newid)" "specx=nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: x, operator: Exists}]}]}}"
 
@@ -239,7 +302,12 @@ expect_deny "change annotation" "$U" mp "$P" '{"metadata":{"annotations":{"pv.ku
 expect_deny "strip pv-protection" "$F" as_sa patch pv "$P" --type=strategic -p '{"metadata":{"$deleteFromPrimitiveList/finalizers":["kubernetes.io/pv-protection"]}}'
 expect_deny "add another finalizer" "$F" as_sa patch pv "$P" --type=strategic -p '{"metadata":{"finalizers":["x/y"]}}'
 expect_deny "add own finalizer to a Retain PV" "$A" fz_add "$P"
-expect_deny "remove own finalizer from a live Delete PV" "$A" fz_drop "pvc-$D2"
+expect_deny "add own finalizer to a Delete PV that is not Bound" "$A" fz_add "pvc-$D2"
+expect_deny "remove own finalizer from a Bound Delete PV" "$A" fz_drop "pvc-$BU"
+pv "$(newid)" name=avail2 share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete \
+  | yq 'del(.spec.claimRef)' | kubectl create -f - >/dev/null
+kubectl delete pv avail2 --wait=false >/dev/null
+expect_deny "remove own finalizer from a deleting PV that is not Released" "$A" fz_drop avail2
 expect_deny "finalizer on another driver's PV" "$D" fz_add syn
 expect_deny "reclaimPolicy on another driver's PV" "$D" mp syn '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 expect_deny "reclaimPolicy on a static NFS PV" "$D" mp static-nfs '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
@@ -254,5 +322,11 @@ expect_deny "delete a static NFS PV" "$D" as_sa delete pv static-nfs --wait=fals
 
 echo "-- scope: other users are not affected"
 expect_allow "admin changes reclaimPolicy" kubectl patch pv syn --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+
+echo "-- the metric alert NfsCsiControllerWriteDenied reads"
+if kubectl get --raw /metrics | grep -E '^apiserver_validating_admission_policy_check_total\{' \
+  | grep 'enforcement_action="deny"' | grep -q "policy=\"$POLICY\""; then
+  echo "ok    apiserver_validating_admission_policy_check_total{policy=$POLICY,enforcement_action=deny}"
+else echo "FAIL  no deny series for $POLICY in apiserver metrics"; FAIL=1; fi
 
 [ "$FAIL" = 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }
