@@ -147,13 +147,18 @@ wait_phase() {
 # its share and parameters as volumeAttributes, its mount options and
 # reclaim policy, and the driver's handle format.
 sc_case() {
+  # Secret parameters change the annotations and secret refs csi-provisioner
+  # writes, which pv() doesn't model; the policy denies them.
+  if SC="$1" yq -n -e 'env(SC).parameters // {} | keys | any_c(test("^csi.storage.k8s.io/"))' >/dev/null 2>&1; then
+    echo "class has csi.storage.k8s.io/* parameters, which controller-pv-policy.yaml denies"; return 1
+  fi
   pv "$(newid)" | SC="$1" yq -o json '
     env(SC) as $s |
     .spec.storageClassName = $s.metadata.name |
     .spec.persistentVolumeReclaimPolicy = ($s.reclaimPolicy // "Delete") |
     .spec.mountOptions = ($s.mountOptions // []) |
     .spec.csi.volumeAttributes = ((.spec.csi.volumeAttributes | del(.server) | del(.share)) *
-      ($s.parameters | with_entries(select(.key | test("^csi.storage.k8s.io/") | not)))) |
+      $s.parameters) |
     .spec.csi.volumeHandle = $s.parameters.server + "#" + ($s.parameters.share | sub("^/"; "")) +
       "#" + .metadata.name + "##"' | as_sa create -f -
 }

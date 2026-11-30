@@ -37,10 +37,21 @@
 #   2. kubectl patch pv X --type=json -p '[{"op":"replace","path":"/spec/claimRef",
 #      "value":{"apiVersion":"v1","kind":"PersistentVolumeClaim","namespace":"NS","name":"NEW"}}]'
 #      (no uid; a merge patch keeps the old uid and the PV stays Released)
-#   3. create claim NS/NEW with spec.volumeName: X.
+#   3. create claim NS/NEW with spec.storageClassName: nfs-holocron-fast and
+#      spec.volumeName: X (requests no larger than X's capacity).
+#   4. copy the data into a claim of a Retain class (e.g.
+#      nfs-holocron-general) and move the app to it. Until then never delete
+#      X, even though it is Retain, and delete the old Lost claim only after
+#      X is gone: a freed pvc-<uid> name can be recreated as a Delete PV.
 # Never set claimRef to null: the PV turns Available and the next fast claim
-# in any namespace binds it. If the PV is already deleting, patching won't
-# save it: copy the directory off /volume1/kubernetes-fast first.
+# in any namespace binds it. Never mount a pvc-<uuid> directory on
+# /volume1/kubernetes-fast from a PV with a different name or an inline
+# volume; rename or move it off the fast share first. If the PV is already deleting, patch it to
+# Retain at once: the provisioner stops and this policy keeps its finalizer,
+# so the name can't be reused. DeleteVolume may already have run, so copy
+# the directory off /volume1/kubernetes-fast before an admin removes that
+# finalizer by hand (a deleting Retain PV that still carries it stays
+# Terminating until then).
 # A static nfs.csi.k8s.io PV made by hand (no provisioned-by annotation)
 # must be Retain and must not carry the provisioner's finalizer:
 # csi-provisioner treats it as its own, and this policy denies its writes

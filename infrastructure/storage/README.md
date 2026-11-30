@@ -30,6 +30,7 @@ The `korriban` cluster implements a multi-tier storage strategy using Container 
 
 - **nfs-holocron-general**, **-databases**, **-backup**: NFS on holocron, Retain
 - **nfs-holocron-fast**: NFS on holocron for scratch data, Delete
+- **nfs-holocron-config**, **-arr**: NFS on holocron, Retain (defined in kubernetes-private)
 
 ## CSI Drivers
 
