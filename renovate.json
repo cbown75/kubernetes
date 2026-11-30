@@ -56,9 +56,12 @@
     {
       "description": "CSI sidecar majors change the RBAC they need; csi-provisioner v3 -> v6 went in without it and NFS PVs hung in Terminating (BOW-903)",
       "matchPackageNames": ["registry.k8s.io/sig-storage/**"],
+      "prBodyNotes": ["Before merging, diff the ClusterRole in `clusters/korriban/infrastructure/storage/nfs-csi/nfs-csi-driver.yaml` against the new version's upstream RBAC (kubernetes-csi/<sidecar> `deploy/kubernetes/rbac.yaml`, kubernetes-csi/csi-driver-nfs `deploy/rbac-csi-nfs.yaml`), and run `clusters/korriban/infrastructure/storage/nfs-csi/tests/pv-policy-test.sh` if the PV writes or the volume handle format changed (BOW-903)."]
+    },
+    {
+      "matchPackageNames": ["registry.k8s.io/sig-storage/**"],
       "matchUpdateTypes": ["major"],
-      "dependencyDashboardApproval": true,
-      "prBodyNotes": ["Before merging, diff the ClusterRole in `clusters/korriban/infrastructure/storage/nfs-csi/nfs-csi-driver.yaml` against the new version's upstream RBAC (kubernetes-csi/<sidecar> `deploy/kubernetes/rbac.yaml`, kubernetes-csi/csi-driver-nfs `deploy/rbac-csi-nfs.yaml`), and check `controller-pv-policy.yaml` still allows the PV writes it makes (BOW-903)."]
+      "dependencyDashboardApproval": true
     },
     {
       "matchPackageNames": ["ghcr.io/immich-app/immich-machine-learning"],

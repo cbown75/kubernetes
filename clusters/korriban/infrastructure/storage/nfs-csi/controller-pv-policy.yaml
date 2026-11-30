@@ -4,15 +4,27 @@
 # rewrite any PV: flip a Synology or static PV to reclaimPolicy Delete,
 # repoint claimRef, strip kubernetes.io/pv-protection, or create a PV that
 # mounts an arbitrary NFS export or hostPath. This policy limits it to what
-# the provisioner does:
-# - CREATE: an nfs.csi.k8s.io PV whose subdirectory on holocron is named
-#   after the PV, on one of the storage-class shares. The driver mounts from
-#   volumeAttributes and deletes from volumeHandle, so both are pinned.
-# - UPDATE: add or remove external-provisioner.volume.kubernetes.io/finalizer
-#   on an nfs.csi.k8s.io PV; nothing else may change.
-# - DELETE: nfs.csi.k8s.io PVs only.
-# Remaining gap: if a Retain PV object is deleted, its subdirectory stays on
-# the NAS, and the SA can create a PV with that name to reach or delete it.
+# csi-provisioner v6 does:
+# - CREATE: an nfs.csi.k8s.io PV named pvc-<claimRef.uid> whose attributes
+#   describe that claim, mounting the subdirectory of that name on a
+#   holocron /volume1 share, with only the provisioner's metadata. The
+#   driver mounts from volumeAttributes (keys matched case-insensitively, so
+#   the key set is pinned) and deletes from volumeHandle, so both are
+#   pinned. Reclaim policy must match the storage class: Delete only for
+#   nfs-holocron-fast on its own share, Retain for every other
+#   nfs-holocron-* class, so a PV the SA creates can't make a retained or
+#   non-PV directory a deletion target.
+# - UPDATE: add external-provisioner.volume.kubernetes.io/finalizer to a
+#   live Delete PV, or remove it from a Retain or deleting PV; nothing else
+#   may change.
+# - DELETE: Released nfs.csi.k8s.io PVs with reclaimPolicy Delete.
+# Coupled to the NFS StorageClasses here and in kubernetes-private: a new
+# class outside nfs-holocron-*, a Retain class switched to Delete, a subDir
+# or onDelete parameter (changes the handle), or a csi-resizer under this SA
+# (patches spec.capacity) all need this policy updated, or their PV writes
+# are denied.
+# Remaining gap: the SA can still create a Retain PV over an orphaned
+# pvc-<uuid> subdirectory and bind it to a claim to read it (BOW-904).
 # Regression test: tests/pv-policy-test.sh (throwaway k3s).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -34,11 +46,10 @@ spec:
       expression: "request.operation == 'DELETE' ? oldObject : object"
     - name: finalizer
       expression: "'external-provisioner.volume.kubernetes.io/finalizer'"
-    - name: shares
-      expression: >-
-        ['/volume1/arr', '/volume1/k8s-postgres', '/volume1/kubernetes',
-        '/volume1/kubernetes-backup', '/volume1/kubernetes-config',
-        '/volume1/kubernetes-fast']
+    - name: attrs
+      expression: "request.operation == 'CREATE' && has(object.spec.csi) ? object.spec.csi.?volumeAttributes.orValue({}) : {}"
+    - name: fast
+      expression: "request.operation == 'CREATE' && object.spec.?storageClassName.orValue('') == 'nfs-holocron-fast'"
   validations:
     - expression: request.?subResource.orValue('') == ''
       message: csi-nfs-controller-sa may not write PV subresources
@@ -47,13 +58,48 @@ spec:
       message: csi-nfs-controller-sa may only write nfs.csi.k8s.io PVs
     - expression: >-
         request.operation != 'CREATE' || (
-        object.spec.csi.?volumeAttributes.orValue({}).?server.orValue('') == 'holocron.home.cwbtech.net' &&
-        object.spec.csi.?volumeAttributes.orValue({}).?share.orValue('') in variables.shares &&
-        object.spec.csi.?volumeAttributes.orValue({}).?subdir.orValue('') == object.metadata.name &&
+        object.metadata.name.matches('^pvc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') &&
+        has(object.spec.claimRef) && object.metadata.name == 'pvc-' + object.spec.claimRef.?uid.orValue('') &&
+        variables.attrs[?'csi.storage.k8s.io/pv/name'].orValue('') == object.metadata.name &&
+        variables.attrs[?'csi.storage.k8s.io/pvc/name'].orValue('') == object.spec.claimRef.?name.orValue('-') &&
+        variables.attrs[?'csi.storage.k8s.io/pvc/namespace'].orValue('') == object.spec.claimRef.?namespace.orValue('-'))
+      message: a new NFS PV must be named pvc-<claimRef.uid> and describe that claim
+    - expression: >-
+        request.operation != 'CREATE' || (
+        !has(object.metadata.labels) && !has(object.metadata.ownerReferences) &&
+        object.metadata.?finalizers.orValue([]).all(f, f in [variables.finalizer, 'kubernetes.io/pv-protection']) &&
+        object.metadata.?annotations.orValue({}).all(k, k == 'pv.kubernetes.io/provisioned-by' ?
+          object.metadata.annotations[k] == 'nfs.csi.k8s.io' :
+          k in ['volume.kubernetes.io/provisioner-deletion-secret-name',
+                'volume.kubernetes.io/provisioner-deletion-secret-namespace'] &&
+          object.metadata.annotations[k] == '') &&
+        !has(object.spec.nodeAffinity) && object.spec.?volumeMode.orValue('Filesystem') == 'Filesystem')
+      message: a new NFS PV may only carry the provisioner's metadata, with no node affinity, as a filesystem
+    - expression: >-
+        request.operation != 'CREATE' || (
+        variables.attrs.all(k, k in ['server', 'share', 'subdir',
+          'csi.storage.k8s.io/pv/name', 'csi.storage.k8s.io/pvc/name',
+          'csi.storage.k8s.io/pvc/namespace', 'storage.kubernetes.io/csiProvisionerIdentity']) &&
+        variables.attrs.?server.orValue('') == 'holocron.home.cwbtech.net' &&
+        variables.attrs.?share.orValue('').matches('^/volume1/[a-z0-9][a-z0-9._-]*$') &&
+        variables.attrs.?subdir.orValue('') == object.metadata.name &&
         object.spec.csi.volumeHandle == 'holocron.home.cwbtech.net#' +
-          object.spec.csi.volumeAttributes['share'].substring(1) + '#' + object.metadata.name + '##' &&
-        object.spec.?storageClassName.orValue('').startsWith('nfs-holocron-'))
-      message: a new NFS PV must use its own subdirectory on a holocron storage-class share
+          variables.attrs.?share.orValue('/').substring(1) + '#' + object.metadata.name + '##' &&
+        !has(object.spec.csi.nodePublishSecretRef) && !has(object.spec.csi.nodeStageSecretRef) &&
+        !has(object.spec.csi.controllerPublishSecretRef) && !has(object.spec.csi.controllerExpandSecretRef) &&
+        !has(object.spec.csi.nodeExpandSecretRef))
+      message: a new NFS PV must mount its own subdirectory on a holocron share, with no secret refs
+    - expression: >-
+        request.operation != 'CREATE' || (
+        object.spec.?storageClassName.orValue('').startsWith('nfs-holocron-') &&
+        variables.fast == (variables.attrs.?share.orValue('') == '/volume1/kubernetes-fast') &&
+        object.spec.persistentVolumeReclaimPolicy == (variables.fast ? 'Delete' : 'Retain'))
+      message: a new NFS PV's share and reclaim policy must match its storage class
+    - expression: >-
+        request.operation != 'CREATE' ||
+        object.spec.?mountOptions.orValue([]).all(o,
+          o in ['hard', 'nfsvers=4.1', 'timeo=600', 'retrans=2'] || o.matches('^[rw]size=[0-9]+$'))
+      message: a new NFS PV may only use the storage classes' mount options
     - expression: >-
         request.operation != 'UPDATE' || (
         object.spec == oldObject.spec &&
@@ -68,6 +114,21 @@ spec:
         oldObject.metadata.?finalizers.orValue([]).all(f, f == variables.finalizer ||
           f in object.metadata.?finalizers.orValue([])))
       message: csi-nfs-controller-sa may only add or remove its own finalizer
+    # When csi-provisioner changes its finalizer: it adds it to a live Delete
+    # PV, and removes it from a Retain/Recycle PV or once the PV is deleting.
+    - expression: >-
+        request.operation != 'UPDATE' || (
+        (!(variables.finalizer in object.metadata.?finalizers.orValue([])) ||
+          variables.finalizer in oldObject.metadata.?finalizers.orValue([]) ||
+          (object.spec.persistentVolumeReclaimPolicy == 'Delete' && !has(object.metadata.deletionTimestamp))) &&
+        (variables.finalizer in object.metadata.?finalizers.orValue([]) ||
+          !(variables.finalizer in oldObject.metadata.?finalizers.orValue([])) ||
+          oldObject.spec.persistentVolumeReclaimPolicy != 'Delete' || has(oldObject.metadata.deletionTimestamp)))
+      message: csi-nfs-controller-sa may only add its finalizer to a live Delete PV, or remove it from a Retain or deleting PV
+    - expression: >-
+        request.operation != 'DELETE' || (oldObject.spec.persistentVolumeReclaimPolicy == 'Delete' &&
+        oldObject.status.?phase.orValue('') == 'Released')
+      message: csi-nfs-controller-sa may only delete Released reclaimPolicy Delete PVs
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -75,4 +136,4 @@ metadata:
   name: nfs-csi-controller-pv-scope
 spec:
   policyName: nfs-csi-controller-pv-scope
-  validationActions: ["Deny"]
+  validationActions: ["Deny", "Audit"]
