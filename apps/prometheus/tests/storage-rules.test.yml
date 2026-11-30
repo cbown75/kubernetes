@@ -5,24 +5,58 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  # NfsCsiControllerWriteDenied: an old counter with no new denials, and a
-  # failed scrape in the middle, must stay quiet.
+  # NfsCsiControllerWriteDenied: an old counter with no new denials stays
+  # quiet across a failed scrape (up 0, series stale for one sample).
   - interval: 1m
     input_series:
       - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="a"}'
         values: '5x60 stale 5x60'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x60 0 1x60'
     alert_rule_test:
       - {eval_time: 91m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
       - {eval_time: 105m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
+
+  # ...and across a long outage with no samples at all (Prometheus down).
+  - interval: 1m
+    input_series:
+      - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="a"}'
+        values: '5x60 _x100 5x30'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x60 _x100 1x30'
+    alert_rule_test:
+      - {eval_time: 165m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
+      - {eval_time: 185m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
 
   # A new deny series counts at its full value: born at 1, then 2.
   - interval: 1m
     input_series:
       - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="a"}'
         values: '_x60 1 1 2x30'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x100'
     alert_rule_test:
       - {eval_time: 61m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
       - eval_time: 63m
+        alertname: NfsCsiControllerWriteDenied
+        exp_alerts:
+          - exp_labels: {severity: warning, policy: nfs-csi-controller-pv-scope}
+            exp_annotations:
+              summary: "nfs-csi-controller-pv-scope keeps denying PV writes"
+              description: "The admission policy failed 2 validations of PV writes by csi-nfs-controller-sa in 30 minutes. Check the csi-nfs-controller logs and controller-pv-policy.yaml."
+      # Once no new validations fail it clears: 30m window plus keep_firing_for.
+      - {eval_time: 110m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
+
+  # An apiserver restart resets its counter: the series is gone, then comes
+  # back at 2 after two new denials.
+  - interval: 1m
+    input_series:
+      - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="a"}'
+        values: '5x60 _x40 2x20'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x130'
+    alert_rule_test:
+      - eval_time: 105m
         alertname: NfsCsiControllerWriteDenied
         exp_alerts:
           - exp_labels: {severity: warning, policy: nfs-csi-controller-pv-scope}
@@ -37,6 +71,30 @@ tests:
         values: '3x40 4x40'
       - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="b"}'
         values: '3x45 4x40'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x90'
+      - series: 'up{job="kubernetes-api-servers", instance="b"}'
+        values: '1x90'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: NfsCsiControllerWriteDenied
+        exp_alerts:
+          - exp_labels: {severity: warning, policy: nfs-csi-controller-pv-scope}
+            exp_annotations:
+              summary: "nfs-csi-controller-pv-scope keeps denying PV writes"
+              description: "The admission policy failed 2 validations of PV writes by csi-nfs-controller-sa in 30 minutes. Check the csi-nfs-controller logs and controller-pv-policy.yaml."
+
+  # One continuing series (+1) and one new series (born at 1) add up.
+  - interval: 1m
+    input_series:
+      - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="a"}'
+        values: '3x40 4x40'
+      - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="b"}'
+        values: '_x45 1x40'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x90'
+      - series: 'up{job="kubernetes-api-servers", instance="b"}'
+        values: '1x90'
     alert_rule_test:
       - eval_time: 50m
         alertname: NfsCsiControllerWriteDenied
@@ -51,6 +109,8 @@ tests:
     input_series:
       - series: 'apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny", instance="a"}'
         values: '3x40 4x40'
+      - series: 'up{job="kubernetes-api-servers", instance="a"}'
+        values: '1x90'
     alert_rule_test:
       - {eval_time: 50m, alertname: NfsCsiControllerWriteDenied, exp_alerts: []}
 
@@ -58,13 +118,13 @@ tests:
   # minutes; a deleting Bound PV waits for its claim and stays quiet.
   - interval: 1m
     input_series:
-      - series: 'kube_persistentvolume_deletion_timestamp{persistentvolume="released"}'
+      - series: 'kube_persistentvolume_deletion_timestamp{persistentvolume="released", instance="ksm"}'
         values: '0x60'
       - series: 'kube_persistentvolume_status_phase{persistentvolume="released", phase="Released"}'
         values: '1x60'
       - series: 'kube_persistentvolume_status_phase{persistentvolume="released", phase="Bound"}'
         values: '0x60'
-      - series: 'kube_persistentvolume_deletion_timestamp{persistentvolume="bound"}'
+      - series: 'kube_persistentvolume_deletion_timestamp{persistentvolume="bound", instance="ksm"}'
         values: '0x60'
       - series: 'kube_persistentvolume_status_phase{persistentvolume="bound", phase="Bound"}'
         values: '1x60'
@@ -76,7 +136,29 @@ tests:
           - exp_labels: {severity: warning, persistentvolume: released}
             exp_annotations:
               summary: "PV released stuck terminating"
-              description: "PV released has been terminating for over 45 minutes. Check its provisioner's logs for finalizer or DeleteVolume errors."
+              description: "PV released has been terminating for over 45 minutes. Check its provisioner's logs for finalizer errors."
+
+  # PersistentVolumeReleasedNotDeleted: a Released Delete PV with no deletion
+  # timestamp fires after 45 minutes; a Released Retain PV never does.
+  - interval: 1m
+    input_series:
+      - series: 'kube_persistentvolume_status_phase{persistentvolume="del", phase="Released"}'
+        values: '1x60'
+      - series: 'kube_persistentvolume_info{persistentvolume="del", reclaim_policy="Delete"}'
+        values: '1x60'
+      - series: 'kube_persistentvolume_status_phase{persistentvolume="keep", phase="Released"}'
+        values: '1x60'
+      - series: 'kube_persistentvolume_info{persistentvolume="keep", reclaim_policy="Retain"}'
+        values: '1x60'
+    alert_rule_test:
+      - {eval_time: 40m, alertname: PersistentVolumeReleasedNotDeleted, exp_alerts: []}
+      - eval_time: 50m
+        alertname: PersistentVolumeReleasedNotDeleted
+        exp_alerts:
+          - exp_labels: {severity: warning, persistentvolume: del}
+            exp_annotations:
+              summary: "PV del released but not deleted"
+              description: "PV del has reclaim policy Delete and has been Released for over 45 minutes. Check its provisioner's logs for DeleteVolume errors."
 
   # PersistentVolumeClaimPending: an Immediate claim fires after 15 minutes;
   # a WaitForFirstConsumer claim doesn't, even with duplicate

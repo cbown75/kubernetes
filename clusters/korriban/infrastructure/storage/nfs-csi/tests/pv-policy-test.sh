@@ -319,6 +319,7 @@ expect_deny "rsize outside the classes' values" "$O" cy '.spec.mountOptions += [
 expect_deny "without nfsvers=4.1" "$O" cy '.spec.mountOptions -= ["nfsvers=4.1"]' "$(newid)"
 expect_deny "claimRef with another apiVersion" "$M" cy '.spec.claimRef.apiVersion = "evil/v9"' "$(newid)"
 expect_deny "claimRef with a fieldPath" "$M" cy '.spec.claimRef.fieldPath = "spec"' "$(newid)"
+expect_deny "generateName" "$M" cy '.metadata.generateName = "pvc-"' "$(newid)"
 expect_deny "no storageClassName" "$C" cy 'del(.spec.storageClassName)' "$(newid)"
 expect_deny "no share attribute" "$S" cy 'del(.spec.csi.volumeAttributes.share)' "$(newid)"
 expect_deny "extra finalizer" "$M" c "$(newid)" "fin=[$FZ, x/y]"
@@ -341,6 +342,14 @@ pv "$(newid)" name=avail2 share=/volume1/kubernetes-fast sc=nfs-holocron-fast po
   | yq 'del(.spec.claimRef)' | kubectl create -f - >/dev/null
 kubectl delete pv avail2 --wait=false >/dev/null
 expect_deny "remove own finalizer from a deleting PV that is not Released" "$A" fz_drop avail2
+# A deleting PV an admin switched to Retain (a rescue) keeps its finalizer,
+# so its name can't be freed and recreated as a Delete PV.
+RT=$(newid)
+pv "$RT" share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete | kubectl create -f - >/dev/null
+wait_phase "pvc-$RT" Released
+kubectl delete pv "pvc-$RT" --wait=false >/dev/null
+kubectl patch pv "pvc-$RT" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
+expect_deny "remove own finalizer from a deleting PV switched to Retain" "$A" fz_drop "pvc-$RT"
 expect_deny "finalizer on another driver's PV" "$D" fz_add syn
 # A static nfs.csi.k8s.io PV an admin made (no provisioned-by): not the SA's.
 pv "$(newid)" name=static-csi share=/volume1/kubernetes-fast sc=nfs-holocron-fast policy=Delete "fin=[]" \

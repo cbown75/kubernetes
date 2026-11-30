@@ -250,15 +250,14 @@ spec:
                 annotations:
                   summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} pending"
                   description: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been Pending for 15 minutes. Check the provisioner logs for its storage class."
-              # Deletion failures of any kind: a provisioner that can't remove
-              # its finalizer (RBAC, as in BOW-903, or the admission policy)
-              # or a driver whose DeleteVolume keeps failing. A PV deleted
-              # while Bound waits for its claim under pv-protection, so it's
-              # skipped; a Delete PV deleted that way by mistake loses its
-              # data when the claim goes, with no alert.
+              # A provisioner that can't remove its finalizer (RBAC, as in
+              # BOW-903, or the admission policy) after the PV was deleted.
+              # A PV deleted while Bound waits for its claim under
+              # pv-protection, so it's skipped; a Delete PV deleted that way
+              # by mistake loses its data when the claim goes, with no alert.
               - alert: PersistentVolumeStuckTerminating
                 expr: >-
-                  (time() - kube_persistentvolume_deletion_timestamp) > 1800
+                  max by (persistentvolume) (time() - kube_persistentvolume_deletion_timestamp) > 1800
                   unless on (persistentvolume)
                   (max by (persistentvolume) (kube_persistentvolume_status_phase{phase="Bound"}) == 1)
                 for: 15m
@@ -266,7 +265,21 @@ spec:
                   severity: warning
                 annotations:
                   summary: "PV {{ $labels.persistentvolume }} stuck terminating"
-                  description: "PV {{ $labels.persistentvolume }} has been terminating for over 45 minutes. Check its provisioner's logs for finalizer or DeleteVolume errors."
+                  description: "PV {{ $labels.persistentvolume }} has been terminating for over 45 minutes. Check its provisioner's logs for finalizer errors."
+              # A Delete PV whose claim is gone but which the provisioner
+              # hasn't deleted: DeleteVolume keeps failing, or the provisioner
+              # isn't acting on it. Such a PV never gets a deletion timestamp.
+              - alert: PersistentVolumeReleasedNotDeleted
+                expr: >-
+                  max by (persistentvolume) (kube_persistentvolume_status_phase{phase="Released"}) == 1
+                  and on (persistentvolume)
+                  max by (persistentvolume) (kube_persistentvolume_info{reclaim_policy="Delete"})
+                for: 45m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "PV {{ $labels.persistentvolume }} released but not deleted"
+                  description: "PV {{ $labels.persistentvolume }} has reclaim policy Delete and has been Released for over 45 minutes. Check its provisioner's logs for DeleteVolume errors."
               # The admission policy rejected csi-nfs-controller-sa's PV writes:
               # a provisioner/driver/StorageClass change the policy doesn't
               # allow yet, or probing with the controller's token (BOW-903).
@@ -275,20 +288,30 @@ spec:
               # 30 minutes across all apiservers. A stale informer cache in
               # the provisioner fails one (the finalizer rule) and recovers on
               # its own. The apiserver creates each deny series at its first
-              # count, which increase() can't see: a series with no samples
-              # in the hour before the window counts at its full value.
+              # count, which increase() can't see, so a series missing 30
+              # minutes ago counts at its full value, but only if that
+              # apiserver was scraped then (otherwise the gap says nothing).
+              # increase() handles counter resets from apiserver restarts.
+              # Blind spot: a series born within 30 minutes after a
+              # Prometheus outage isn't counted.
               - alert: NfsCsiControllerWriteDenied
                 expr: >-
                   sum by (policy) (
                     (
                       increase(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[30m])
                       unless
-                      (apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
-                        unless present_over_time(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[1h] offset 30m))
+                      (
+                        (apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
+                          unless apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"} offset 30m)
+                        and on (instance) (up{job="kubernetes-api-servers"} offset 30m == 1)
+                      )
                     )
                     or
-                    (apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
-                      unless present_over_time(apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}[1h] offset 30m))
+                    (
+                      (apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"}
+                        unless apiserver_validating_admission_policy_check_total{policy="nfs-csi-controller-pv-scope", enforcement_action="deny"} offset 30m)
+                      and on (instance) (up{job="kubernetes-api-servers"} offset 30m == 1)
+                    )
                   ) >= 2
                 keep_firing_for: 15m
                 labels:

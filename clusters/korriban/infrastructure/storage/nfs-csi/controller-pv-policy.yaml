@@ -16,12 +16,14 @@
 #   pvc-<uuid> directories on /volume1/kubernetes-fast.
 # - UPDATE: on a PV it provisioned, add
 #   external-provisioner.volume.kubernetes.io/finalizer to a Bound Delete
-#   PV, or remove it from a Retain/Recycle PV or a deleting Released one;
-#   spec, labels, annotations, owner references and generateName may not
-#   change (managedFields aren't checked; BOW-904).
-# - DELETE: Released Delete PVs it provisioned. This only guards the API
-#   object: csi-provisioner runs DeleteVolume before it deletes the PV, so
-#   the data is protected by the CREATE and UPDATE pins.
+#   PV, or remove it from a live Retain/Recycle PV or a deleting Released
+#   Delete one, so a deleting PV switched to Retain keeps its name; spec,
+#   labels, annotations, owner references and generateName may not change
+#   (managedFields aren't checked; BOW-904).
+# - DELETE: Released Delete PVs it provisioned. csi-provisioner runs
+#   DeleteVolume before it deletes the PV, so the data is protected by the
+#   CREATE and UPDATE pins; the SA can still delete such a PV early (see
+#   below).
 # All of this limits what the SA's API token can do. Code running in the
 # controller pod (privileged, hostNetwork) can mount any holocron export
 # directly; only the NAS export ACLs control that.
@@ -29,10 +31,20 @@
 # BOW-904 lists what remains open, as well as the SA's PVC update grant and
 # the Synology controller's PV access). Until then, to rescue a fast
 # volume, never delete its PV object: the SA can recreate that name as a
-# Delete PV and have the directory removed. Patch the PV in place instead
-# (persistentVolumeReclaimPolicy: Retain, then spec.claimRef straight to the
-# new claim in one patch), or move the directory off
-# /volume1/kubernetes-fast before the PV object is deleted.
+# Delete PV and have the directory removed. Patch it in place, while the
+# old claim is still Bound and the PV has no deletionTimestamp:
+#   1. kubectl patch pv X -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+#   2. kubectl patch pv X --type=json -p '[{"op":"replace","path":"/spec/claimRef",
+#      "value":{"apiVersion":"v1","kind":"PersistentVolumeClaim","namespace":"NS","name":"NEW"}}]'
+#      (no uid; a merge patch keeps the old uid and the PV stays Released)
+#   3. create claim NS/NEW with spec.volumeName: X.
+# Never set claimRef to null: the PV turns Available and the next fast claim
+# in any namespace binds it. If the PV is already deleting, patching won't
+# save it: copy the directory off /volume1/kubernetes-fast first.
+# A static nfs.csi.k8s.io PV made by hand (no provisioned-by annotation)
+# must be Retain and must not carry the provisioner's finalizer:
+# csi-provisioner treats it as its own, and this policy denies its writes
+# to it.
 # failurePolicy is Fail, so this policy is coupled to the NFS StorageClasses
 # (storage-classes.yaml here, media-storage-classes.yaml in
 # kubernetes-private) and to the provisioner and driver versions. Any of
@@ -107,6 +119,7 @@ spec:
     - expression: >-
         request.operation != 'CREATE' || (
         !has(object.metadata.labels) && !has(object.metadata.ownerReferences) &&
+        !has(object.metadata.generateName) &&
         variables.finalizer in object.metadata.?finalizers.orValue([]) &&
         object.metadata.?finalizers.orValue([]).all(f, f in [variables.finalizer, 'kubernetes.io/pv-protection']) &&
         object.metadata.?annotations[?'pv.kubernetes.io/provisioned-by'].orValue('') == 'nfs.csi.k8s.io' &&
@@ -118,7 +131,7 @@ spec:
         !has(object.spec.nodeAffinity) && object.spec.?volumeMode.orValue('Filesystem') == 'Filesystem' &&
         !has(object.spec.volumeAttributesClassName) &&
         object.spec.?claimRef.?kind.orValue('PersistentVolumeClaim') == 'PersistentVolumeClaim' &&
-        object.spec.?claimRef.?apiVersion.orValue('v1') == 'v1' && !has(object.spec.claimRef.fieldPath))
+        object.spec.?claimRef.?apiVersion.orValue('v1') == 'v1' && object.spec.?claimRef.?fieldPath.orValue('') == '')
       message: a new NFS PV must carry the provisioner's metadata and finalizer and nothing else, with no node affinity, as a filesystem
     - expression: >-
         request.operation != 'CREATE' || (
@@ -175,9 +188,10 @@ spec:
            object.status.?phase.orValue('') == 'Bound')) &&
         (variables.finalizer in object.metadata.?finalizers.orValue([]) ||
           !(variables.finalizer in oldObject.metadata.?finalizers.orValue([])) ||
-          oldObject.spec.persistentVolumeReclaimPolicy != 'Delete' ||
-          (has(oldObject.metadata.deletionTimestamp) && oldObject.status.?phase.orValue('') == 'Released')))
-      message: csi-nfs-controller-sa may only add its finalizer to a Bound Delete PV, or remove it from a Retain/Recycle PV or a deleting Released one
+          (!has(oldObject.metadata.deletionTimestamp) && oldObject.spec.persistentVolumeReclaimPolicy != 'Delete') ||
+          (has(oldObject.metadata.deletionTimestamp) && oldObject.spec.persistentVolumeReclaimPolicy == 'Delete' &&
+           oldObject.status.?phase.orValue('') == 'Released')))
+      message: csi-nfs-controller-sa may only add its finalizer to a Bound Delete PV, or remove it from a live Retain/Recycle PV or a deleting Released Delete one
     - expression: >-
         request.operation != 'DELETE' || (oldObject.spec.persistentVolumeReclaimPolicy == 'Delete' &&
         oldObject.status.?phase.orValue('') == 'Released')
