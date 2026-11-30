@@ -265,6 +265,8 @@ expect_allow "delete a deleting Released Delete PV again" as_sa delete pv "pvc-$
 for _ in $(seq 1 30); do
   [ "$(kubectl get pv "pvc-$X" -o jsonpath='{.metadata.finalizers}')" = "[\"$FZ\"]" ] && break; sleep 1
 done
+[ "$(kubectl get pv "pvc-$X" -o jsonpath='{.metadata.finalizers}')" = "[\"$FZ\"]" ] \
+  || { echo "SETUP FAILED: pv-protection never left pvc-$X"; exit 1; }
 expect_allow "remove own finalizer from it (finalizers: null)" as_sa patch pv "pvc-$X" --type=strategic -p '{"metadata":{"finalizers":null}}'
 
 echo "-- creates outside the provisioner's shape"
@@ -308,6 +310,12 @@ expect_deny "Block volumeMode" "$M" cy '.spec.volumeMode = "Block"' "$(newid)"
 expect_deny "without provisioned-by" "$M" cy 'del(.metadata.annotations."pv.kubernetes.io/provisioned-by")' "$(newid)"
 expect_deny "volumeAttributesClassName" "$M" cy '.spec.volumeAttributesClassName = "x"' "$(newid)"
 expect_deny "claimRef to another kind" "$M" cy '.spec.claimRef.kind = "Pod"' "$(newid)"
+expect_deny "fsType" "$S" cy '.spec.csi.fsType = "ext4"' "$(newid)"
+expect_deny "readOnly" "$S" cy '.spec.csi.readOnly = true' "$(newid)"
+expect_deny "provisioner identity of another shape" "$S" \
+  cy '.spec.csi.volumeAttributes."storage.kubernetes.io/csiProvisionerIdentity" = "x/../.."' "$(newid)"
+expect_deny "claim name that isn't a DNS name" "$N" c "$(newid)" "claim=../../arr"
+expect_deny "rsize outside the classes' values" "$O" cy '.spec.mountOptions += ["rsize=1"]' "$(newid)"
 expect_deny "no storageClassName" "$C" cy 'del(.spec.storageClassName)' "$(newid)"
 expect_deny "no share attribute" "$S" cy 'del(.spec.csi.volumeAttributes.share)' "$(newid)"
 expect_deny "extra finalizer" "$M" c "$(newid)" "fin=[$FZ, x/y]"

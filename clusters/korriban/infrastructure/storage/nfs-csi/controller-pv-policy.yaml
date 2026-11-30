@@ -3,59 +3,45 @@
 # verb to one driver or one field, so without this policy the SA could
 # rewrite any PV: flip a Synology or static PV to reclaimPolicy Delete,
 # repoint claimRef, strip kubernetes.io/pv-protection, or create a PV that
-# mounts an arbitrary NFS export or hostPath. This policy limits it to what
-# csi-provisioner v6 does:
+# mounts an arbitrary NFS export or hostPath. This policy limits it to the
+# writes csi-provisioner v6 makes:
 # - CREATE: an nfs.csi.k8s.io PV named pvc-<claimRef.uid> whose attributes
 #   describe that claim, mounting the subdirectory of that name on its
 #   storage class's share, with the provisioner's metadata and finalizer
 #   and nothing else. The driver mounts from volumeAttributes (keys matched
 #   case-insensitively, so the key set is pinned) and deletes from
 #   volumeHandle, so both are pinned. Share and reclaim policy come from the
-#   class map below (only nfs-holocron-fast is Delete), so a PV the SA
-#   creates can't make a retained or non-PV directory a deletion target, or
-#   put a claim on another class's or a media share.
+#   class map below (only nfs-holocron-fast is Delete), so the only
+#   directories a PV the SA creates can make a deletion target are
+#   pvc-<uuid> directories on /volume1/kubernetes-fast.
 # - UPDATE: add external-provisioner.volume.kubernetes.io/finalizer to a
 #   Bound Delete PV, or remove it from a Retain PV or a deleting Released
 #   one; nothing else may change.
 # - DELETE: Released nfs.csi.k8s.io PVs with reclaimPolicy Delete. This only
 #   guards the API object: csi-provisioner runs DeleteVolume before it
 #   deletes the PV, so the data is protected by the CREATE and UPDATE pins.
+# It doesn't check the claim a new PV is pre-bound to (that needs a webhook;
+# BOW-904 lists what remains open, as well as the SA's PVC update grant and
+# the Synology controller's PV access). Until then: to rescue a fast volume,
+# reattach it under its original PV name, or move its directory off
+# /volume1/kubernetes-fast first, or the SA can recreate that name as a
+# Delete PV and have the directory removed.
 # failurePolicy is Fail, so this policy is coupled to the NFS StorageClasses
 # (storage-classes.yaml here, media-storage-classes.yaml in
 # kubernetes-private) and to the provisioner and driver versions. Any of
 # these makes every new PV in the affected class fail admission until the
-# policy is updated: a new class, a class whose share or reclaim policy
-# differs from the map below, a mount option outside the list
-# below, any parameter other than server and share (subDir, onDelete,
+# policy is updated: a class missing from the map below, or whose share or
+# reclaim policy differs from it, a mount option outside the list below,
+# any parameter other than server and share (subDir, onDelete,
 # mountPermissions, secret params), dropping --extra-create-metadata, a
 # driver or provisioner release that changes the volume context, the
 # annotations or the handle, or a csi-resizer under this SA (it patches
 # spec.capacity). tests/pv-policy-test.sh builds one PV per StorageClass, so
-# it catches the class changes; alert NfsCsiControllerWriteDenied catches
-# the rest in production.
-# Remaining gaps, which need a lookup of the claim or of other PVs (a
-# webhook, BOW-904):
-# - the SA can create a PV pre-bound to any pending claim before its own
-#   provisioner does; the claim binds to a directory that doesn't exist and
-#   its pod fails to mount (DoS);
-# - a fast directory with no PV named after it can be deleted: the SA
-#   recreates pvc-<uid> as Delete with a claim that doesn't exist. That
-#   includes a fast PV an admin switched to Retain and deleted, and its
-#   data reattached under a PV with a different name, which is live. To
-#   rescue a fast volume, reattach it under its original PV name, or move
-#   the directory off /volume1/kubernetes-fast first;
-# - the SA can delete a Released Delete PV or remove its finalizer before
-#   DeleteVolume has run, leaving the directory orphaned;
-# - nothing limits how many PVs the SA creates.
-# None of these produce a denial, so NfsCsiControllerWriteDenied doesn't
-# see them.
-# Out of this policy's scope: the SA's cluster-wide update on
-# PersistentVolumeClaims (it can set volumeName on a pending claim or strip
-# kubernetes.io/pvc-protection; BOW-904). The policy only contains a stolen
-# token: code running in the controller pod has a privileged NFS mount of
-# its own. A single denial of a legitimate write can happen when the
-# provisioner acts on a stale informer cache (e.g. a claim deleted just
-# before it adds its finalizer); it retries and recovers.
+# it catches the class changes; alerts NfsCsiControllerWriteDenied and
+# PersistentVolumeClaimPending catch the rest in production. A single
+# denial of a legitimate write can happen when the provisioner acts on a
+# stale informer cache (e.g. a claim deleted just before it adds its
+# finalizer); it retries and recovers.
 # Regression test: tests/pv-policy-test.sh (throwaway k3s).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -103,6 +89,8 @@ spec:
         request.operation != 'CREATE' || (
         object.metadata.name.matches('^pvc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') &&
         has(object.spec.claimRef) && object.metadata.name == 'pvc-' + object.spec.claimRef.?uid.orValue('') &&
+        object.spec.claimRef.?name.orValue('').matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$') &&
+        object.spec.claimRef.?namespace.orValue('').matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') &&
         variables.attrs[?'csi.storage.k8s.io/pv/name'].orValue('') == object.metadata.name &&
         variables.attrs[?'csi.storage.k8s.io/pvc/name'].orValue('') == object.spec.claimRef.?name.orValue('-') &&
         variables.attrs[?'csi.storage.k8s.io/pvc/namespace'].orValue('') == object.spec.claimRef.?namespace.orValue('-'))
@@ -130,12 +118,14 @@ spec:
         variables.attrs.?server.orValue('') == 'holocron.home.cwbtech.net' &&
         variables.attrs.?share.orValue('').matches('^/volume1/[a-z0-9][a-z0-9._-]*$') &&
         variables.attrs.?subdir.orValue('') == object.metadata.name &&
+        variables.attrs[?'storage.kubernetes.io/csiProvisionerIdentity'].orValue('').matches('^[0-9]+-[0-9]+-nfs[.]csi[.]k8s[.]io$') &&
+        !has(object.spec.csi.fsType) && !object.spec.csi.?readOnly.orValue(false) &&
         object.spec.csi.volumeHandle == 'holocron.home.cwbtech.net#' +
           variables.attrs.?share.orValue('/').substring(1) + '#' + object.metadata.name + '##' &&
         !has(object.spec.csi.nodePublishSecretRef) && !has(object.spec.csi.nodeStageSecretRef) &&
         !has(object.spec.csi.controllerPublishSecretRef) && !has(object.spec.csi.controllerExpandSecretRef) &&
         !has(object.spec.csi.nodeExpandSecretRef))
-      message: a new NFS PV must mount its own subdirectory on a holocron share, with no secret refs
+      message: a new NFS PV must mount its own subdirectory on a holocron share, read-write, with no secret refs or fsType
     - expression: >-
         request.operation != 'CREATE' || (
         variables.cls[0] != '' &&
@@ -145,7 +135,7 @@ spec:
     - expression: >-
         request.operation != 'CREATE' ||
         object.spec.?mountOptions.orValue([]).all(o,
-          o in ['hard', 'nfsvers=4.1', 'timeo=600', 'retrans=2'] || o.matches('^[rw]size=[0-9]+$'))
+          o in ['hard', 'nfsvers=4.1', 'timeo=600', 'retrans=2'] || o.matches('^[rw]size=(65536|131072|262144)$'))
       message: a new NFS PV may only use the storage classes' mount options
     - expression: >-
         request.operation != 'UPDATE' || (
