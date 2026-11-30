@@ -11,7 +11,8 @@
 #   and nothing else. The driver mounts from volumeAttributes (keys matched
 #   case-insensitively, so the key set is pinned) and deletes from
 #   volumeHandle, so both are pinned. Share and reclaim policy come from the
-#   class map below (only nfs-holocron-fast is Delete), so the only
+#   class map below (only nfs-holocron-fast creates Delete PVs; existing
+#   PVs may have been switched by hand), so the only
 #   directories a PV the SA creates can make a deletion target are
 #   pvc-<uuid> directories on /volume1/kubernetes-fast.
 # - UPDATE: on a PV it provisioned, add
@@ -41,17 +42,23 @@
 #      spec.volumeName: X (requests no larger than X's capacity).
 #   4. copy the data into a claim of a Retain class (e.g.
 #      nfs-holocron-general) and move the app to it. Until then never delete
-#      X, even though it is Retain, and delete the old Lost claim only after
-#      X is gone: a freed pvc-<uid> name can be recreated as a Delete PV.
+#      X, even though it is Retain: a freed pvc-<uid> name can be recreated
+#      as a Delete PV. Then delete the old Lost claim (safe any time after
+#      step 2), then NS/NEW, then X.
 # Never set claimRef to null: the PV turns Available and the next fast claim
 # in any namespace binds it. Never mount a pvc-<uuid> directory on
 # /volume1/kubernetes-fast from a PV with a different name or an inline
-# volume; rename or move it off the fast share first. If the PV is already deleting, patch it to
-# Retain at once: the provisioner stops and this policy keeps its finalizer,
-# so the name can't be reused. DeleteVolume may already have run, so copy
-# the directory off /volume1/kubernetes-fast before an admin removes that
-# finalizer by hand (a deleting Retain PV that still carries it stays
-# Terminating until then).
+# volume; rename or move it off the fast share first.
+# If the PV is already deleting, patch it to Retain at once: the provisioner
+# starts no new DeleteVolume and this policy keeps its finalizer, so the
+# name can't be reused. A DeleteVolume already running carries on (up to
+# --timeout): wait until the nfs container's log shows "removing empty
+# directories in /tmp/X" after the last "removing subdirectory" for X, then
+# copy the directory off /volume1/kubernetes-fast (it may be partial), then
+# remove every copy of the provisioner finalizer by hand in one write. Do
+# it in one sitting: NfsCsiControllerWriteDenied fires the whole time and
+# would hide other denials (check the apiserver audit log for
+# csi-nfs-controller-sa denials on other PVs meanwhile).
 # A static nfs.csi.k8s.io PV made by hand (no provisioned-by annotation)
 # must be Retain and must not carry the provisioner's finalizer:
 # csi-provisioner treats it as its own, and this policy denies its writes
@@ -68,8 +75,9 @@
 # annotations or the handle, or a csi-resizer under this SA (it patches
 # spec.capacity). tests/pv-policy-test.sh builds one PV per StorageClass, so
 # it catches the class changes. In production, NfsCsiControllerWriteDenied
-# catches repeated denials, PersistentVolumeClaimPending a denied CREATE, and
-# PersistentVolumeStuckTerminating a denied finalizer UPDATE or DELETE. A
+# catches repeated denials, PersistentVolumeClaimPending a denied CREATE,
+# PersistentVolumeReleasedNotDeleted a denied DELETE, and
+# PersistentVolumeStuckTerminating a denied finalizer UPDATE. A
 # legitimate write can fail one validation when the provisioner acts on a
 # stale informer cache (e.g. a claim deleted just before it adds its
 # finalizer); it retries and recovers.
@@ -131,7 +139,7 @@ spec:
         request.operation != 'CREATE' || (
         !has(object.metadata.labels) && !has(object.metadata.ownerReferences) &&
         !has(object.metadata.generateName) &&
-        variables.finalizer in object.metadata.?finalizers.orValue([]) &&
+        object.metadata.?finalizers.orValue([]).filter(f, f == variables.finalizer).size() == 1 &&
         object.metadata.?finalizers.orValue([]).all(f, f in [variables.finalizer, 'kubernetes.io/pv-protection']) &&
         object.metadata.?annotations[?'pv.kubernetes.io/provisioned-by'].orValue('') == 'nfs.csi.k8s.io' &&
         object.metadata.?annotations.orValue({}).all(k, k == 'pv.kubernetes.io/provisioned-by' ?
@@ -169,6 +177,7 @@ spec:
     - expression: >-
         request.operation != 'CREATE' ||
         'nfsvers=4.1' in object.spec.?mountOptions.orValue([]) &&
+        'hard' in object.spec.?mountOptions.orValue([]) &&
         object.spec.?mountOptions.orValue([]).all(o,
           o in ['hard', 'nfsvers=4.1', 'timeo=600', 'retrans=2'] || o.matches('^[rw]size=(65536|131072|262144)$'))
       message: a new NFS PV may only use the storage classes' mount options
@@ -182,6 +191,7 @@ spec:
       message: csi-nfs-controller-sa may only change finalizers on an existing PV
     - expression: >-
         request.operation != 'UPDATE' || (
+        object.metadata.?finalizers.orValue([]).filter(f, f == variables.finalizer).size() <= 1 &&
         object.metadata.?finalizers.orValue([]).all(f, f == variables.finalizer ||
           f in oldObject.metadata.?finalizers.orValue([])) &&
         oldObject.metadata.?finalizers.orValue([]).all(f, f == variables.finalizer ||

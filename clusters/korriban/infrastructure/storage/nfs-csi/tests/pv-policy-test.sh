@@ -322,6 +322,15 @@ expect_deny "provisioner identity of another shape" "$S" \
 expect_deny "claim name that isn't a DNS name" "$N" c "$(newid)" "claim=../../arr"
 expect_deny "rsize outside the classes' values" "$O" cy '.spec.mountOptions += ["rsize=1"]' "$(newid)"
 expect_deny "without nfsvers=4.1" "$O" cy '.spec.mountOptions -= ["nfsvers=4.1"]' "$(newid)"
+expect_deny "without hard (soft mount)" "$O" cy '.spec.mountOptions -= ["hard"]' "$(newid)"
+expect_deny "its finalizer twice" "$M" c "$(newid)" "fin=[$FZ, $FZ]"
+for ref in nodeStageSecretRef controllerPublishSecretRef controllerExpandSecretRef nodeExpandSecretRef; do
+  expect_deny "$ref" "$S" cy ".spec.csi.$ref = {\"name\": \"s\", \"namespace\": \"kube-system\"}" "$(newid)"
+done
+expect_deny "no claimRef" "$N" cy 'del(.spec.claimRef)' "$(newid)"
+CN=$(newid)
+expect_deny "claim namespace that isn't a DNS label" "$N" cy \
+  '.spec.claimRef.namespace = "Bad_NS" | .spec.csi.volumeAttributes."csi.storage.k8s.io/pvc/namespace" = "Bad_NS"' "$CN"
 expect_deny "claimRef with another apiVersion" "$M" cy '.spec.claimRef.apiVersion = "evil/v9"' "$(newid)"
 expect_deny "claimRef with a fieldPath" "$M" cy '.spec.claimRef.fieldPath = "spec"' "$(newid)"
 expect_deny "generateName" "$M" cy '.metadata.generateName = "pvc-"' "$(newid)"
@@ -361,6 +370,9 @@ pv "$(newid)" name=static-csi share=/volume1/kubernetes-fast sc=nfs-holocron-fas
   | yq 'del(.metadata.annotations."pv.kubernetes.io/provisioned-by") | del(.spec.claimRef)' | kubectl create -f - >/dev/null
 expect_deny "finalizer on a static NFS CSI PV" "$D" fz_add static-csi
 expect_deny "change generateName" "$U" mp "$P" '{"metadata":{"generateName":"evil-"}}'
+expect_deny "add ownerReferences" "$U" mp "$P" '{"metadata":{"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"x","uid":"11111111-1111-1111-1111-111111111111"}]}}'
+expect_deny "add a second copy of its finalizer" "$F" as_sa patch pv "pvc-$BU" --type=json \
+  -p "[{\"op\":\"add\",\"path\":\"/metadata/finalizers/-\",\"value\":\"$FZ\"}]"
 expect_deny "reclaimPolicy on another driver's PV" "$D" mp syn '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 expect_deny "reclaimPolicy on a static NFS PV" "$D" mp static-nfs '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 

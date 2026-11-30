@@ -265,7 +265,7 @@ spec:
                   severity: warning
                 annotations:
                   summary: "PV {{ $labels.persistentvolume }} stuck terminating"
-                  description: "PV {{ $labels.persistentvolume }} has been terminating for over 45 minutes. Check its provisioner's logs for finalizer errors. If it is an nfs-holocron-fast PV, copy its directory off /volume1/kubernetes-fast before removing any finalizer by hand (controller-pv-policy.yaml)."
+                  description: "PV {{ $labels.persistentvolume }} has been terminating for over 45 minutes. Check its provisioner's logs for finalizer errors. If it is an nfs-holocron-fast PV, patch it to reclaimPolicy Retain first, wait for any running DeleteVolume to finish, then copy its directory off /volume1/kubernetes-fast before removing any finalizer by hand (controller-pv-policy.yaml)."
               # A Delete PV whose claim is gone but which the provisioner
               # hasn't deleted: DeleteVolume keeps failing, or the provisioner
               # isn't acting on it. One already deleting is

@@ -136,7 +136,7 @@ tests:
           - exp_labels: {severity: warning, persistentvolume: released}
             exp_annotations:
               summary: "PV released stuck terminating"
-              description: "PV released has been terminating for over 45 minutes. Check its provisioner's logs for finalizer errors. If it is an nfs-holocron-fast PV, copy its directory off /volume1/kubernetes-fast before removing any finalizer by hand (controller-pv-policy.yaml)."
+              description: "PV released has been terminating for over 45 minutes. Check its provisioner's logs for finalizer errors. If it is an nfs-holocron-fast PV, patch it to reclaimPolicy Retain first, wait for any running DeleteVolume to finish, then copy its directory off /volume1/kubernetes-fast before removing any finalizer by hand (controller-pv-policy.yaml)."
 
   # PersistentVolumeReleasedNotDeleted: a Released Delete PV with no deletion
   # timestamp fires after 45 minutes; a Released Retain PV never does.
