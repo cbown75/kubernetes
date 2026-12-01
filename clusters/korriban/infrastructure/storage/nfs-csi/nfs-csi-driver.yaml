@@ -35,7 +35,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["persistentvolumes"]
-    verbs: ["get", "list", "watch", "create", "delete"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "update"]
@@ -111,6 +111,10 @@ spec:
             - "--leader-election"
             - "--leader-election-namespace=kube-system"
             - "--extra-create-metadata=true"
+            # DeleteVolume removes the subdirectory recursively over NFS; the
+            # 10s default times the call out on large volumes and the
+            # provisioner retries it in a loop (upstream uses 1200s).
+            - "--timeout=1200s"
           env:
             - name: ADDRESS
               value: /csi/csi.sock

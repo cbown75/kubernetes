@@ -1,3 +1,8 @@
+# controller-pv-policy.yaml pins the PVs these classes produce: each class
+# name must be in its `classes` map with this share and reclaim policy, and
+# parameters and mount options must be ones it allows. Update the map and
+# run tests/pv-policy-test.sh after adding or changing a class here, or its
+# PVs are denied.
 ---
 # Fast NFS Storage - For performance-sensitive workloads
 apiVersion: storage.k8s.io/v1

@@ -28,8 +28,9 @@ The `korriban` cluster implements a multi-tier storage strategy using Container 
 
 ### Shared Storage (NFS)
 
-- **nfs-storage**: Network File System for shared access
-- **nfs-fast**: High-performance NFS for shared workloads
+- **nfs-holocron-general**, **-databases**, **-backup**: NFS on holocron, Retain
+- **nfs-holocron-fast**: NFS on holocron for scratch data, Delete
+- **nfs-holocron-config**, **-arr**: NFS on holocron, Retain (defined in kubernetes-private)
 
 ## CSI Drivers
 
@@ -105,18 +106,14 @@ kubectl get pvc -A
 
 #### Configuration
 
-```yaml
-# Storage Classes
-nfs-storage:
-  provisioner: nfs.csi.k8s.io
-  parameters:
-    server: "your-nfs-server-ip" # NFS server IP
-    share: "/mnt/nfs/kubernetes"
-  reclaimPolicy: Retain
-  mountOptions:
-    - hard
-    - nfsvers=4.1
-```
+The korriban classes are in
+`clusters/korriban/infrastructure/storage/nfs-csi/storage-classes.yaml`.
+The admission policy `controller-pv-policy.yaml` next to it only lets the
+NFS controller create PVs for the classes in its `classes` map, each pinned
+to its share and reclaim policy, with only `server` and `share` parameters
+and the mount options it lists. When you add or change a class there or in
+kubernetes-private's `media-storage-classes.yaml`, update that map and run
+`clusters/korriban/infrastructure/storage/nfs-csi/tests/pv-policy-test.sh`.
 
 #### Usage Examples
 
@@ -129,7 +126,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: nfs-storage
+  storageClassName: nfs-holocron-general
   resources:
     requests:
       storage: 100Gi
@@ -181,7 +178,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: nfs-storage
+  storageClassName: nfs-holocron-general
   resources:
     requests:
       storage: 50Gi
