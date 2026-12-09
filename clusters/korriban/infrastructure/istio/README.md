@@ -410,7 +410,7 @@ kubectl logs -n <namespace> <pod-name> -c istio-proxy
 
 ### Updating Istio
 
-Edit `infrastructure/istio/release.yaml` to update versions:
+Edit `infrastructure/istio/base/release.yaml` (applied by the `istio-base` Flux Kustomization) to update versions:
 
 ```yaml
 spec:
