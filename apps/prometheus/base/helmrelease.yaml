@@ -220,16 +220,21 @@ spec:
               # (/volumeN). Every PVC on a volume reports that whole volume's
               # usage, so the NFSVolumeUsage alerts below fire once per volume
               # and the per-PVC alerts skip these claims. Static PVs carry
-              # nfs_server/nfs_path; provisioned nfs-csi PVs (ones with a
-              # storage class) carry "server#volume1/share#..." in the volume
-              # handle, which static ones needn't. A PV that
-              # doesn't match either form, whose server isn't a lowercase
-              # hostname (the labels end up in Slack text) or whose path has a
-              # ".." segment isn't mapped and keeps its per-PVC alerts.
-              # Assumes every PV names the NAS the same way and no shared
-              # folder has a quota (a quota would make that share report its
-              # own capacity). Aggregating before label_replace keeps extra
-              # input labels from colliding.
+              # nfs_server/nfs_path. nfs-csi PVs are mapped from their volume
+              # handle "server#volume1/share#<PV name>[#...]", and only when
+              # they have a storage class and the handle names the PV itself,
+              # as the provisioner writes it; that screens out hand-made PVs
+              # that copy a handle, but anyone who can create PVs can still
+              # write a matching one (only csi-nfs-controller-sa is held to it
+              # by admission, BOW-904). A storage class with a subDir
+              # parameter isn't mapped. A PV that doesn't match either form,
+              # whose server isn't a lowercase hostname (the labels end up in
+              # Slack text) or whose path has a ".." segment isn't mapped and
+              # keeps its per-PVC alerts. Assumes every PV names the NAS the
+              # same way and no shared folder has a quota (a quota would make
+              # that share report its own capacity). Inputs are aggregated
+              # before label_replace, and the handle check is built from one
+              # row per handle, so duplicate inputs can't collide.
               - record: persistentvolume:nfs_volume:candidates
                 expr: >-
                   max by (persistentvolume, nfs_server, nfs_volume) (
@@ -240,8 +245,15 @@ spec:
                     or
                     label_replace(
                       label_replace(
-                        max by (persistentvolume, csi_volume_handle) (
-                          kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", csi_driver="nfs.csi.k8s.io", storageclass!="", csi_volume_handle=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#(.*[/#])?[.][.]([/#].*)?"}),
+                        (
+                          max by (persistentvolume, csi_volume_handle) (
+                            kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", csi_driver="nfs.csi.k8s.io", storageclass!="", csi_volume_handle=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#(.*[/#])?[.][.]([/#].*)?", csi_volume_handle=~"[^#]*#[^#]*#[^#]+(#.*)?"})
+                          and on (persistentvolume, csi_volume_handle)
+                          label_replace(
+                            max by (csi_volume_handle) (
+                              kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", csi_driver="nfs.csi.k8s.io", storageclass!="", csi_volume_handle=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#(.*[/#])?[.][.]([/#].*)?"}),
+                            "persistentvolume", "$1", "csi_volume_handle", "[^#]*#[^#]*#([^#]+)(#.*)?")
+                        ),
                         "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
                       "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#/?(volume[0-9]+).*")
                   )
@@ -323,13 +335,13 @@ spec:
                   summary: "kube-state-metrics isn't reporting PVs or PVCs"
                   description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
               - alert: KubeStateMetricsStorageMetricsMissing
-                expr: max without (namespace) (absent(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})) or absent(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
-                for: 1h
+                expr: max without (namespace) (absent_over_time(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1h])) or absent_over_time(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}[1h])
+                for: 2m
                 labels:
                   severity: critical
                 annotations:
                   summary: "kube-state-metrics hasn't reported PVs or PVCs for an hour"
-                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping has expired, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved when it expired even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping expired at the hour, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved then even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
               # The mapping is on the many side, so a claim briefly mapped to
               # two volumes counts toward both instead of failing the
               # expression. The consumers re-check the recorded labels and

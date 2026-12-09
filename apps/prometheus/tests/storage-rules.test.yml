@@ -657,8 +657,8 @@ tests:
               description: "PVC media/cfg is 96.00% full."
 
   # A long kube-state-metrics outage carries the mapping for an hour after
-  # it last reported both sides; then the per-PVC alerts return and the
-  # missing-metrics alert turns critical.
+  # the last sample; then the per-PVC alerts take over (5 minutes
+  # later) and the missing-metrics alert turns critical (2 minutes later).
   - interval: 1m
     input_series:
       - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
@@ -703,14 +703,14 @@ tests:
             exp_annotations:
               summary: "kube-state-metrics isn't reporting PVs or PVCs"
               description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
-      - eval_time: 70m
+      - eval_time: 71m
         alertname: KubeStateMetricsStorageMetricsMissing
         exp_alerts:
           - exp_labels: {severity: warning, job: kubernetes-service-endpoints, service: kube-state-metrics}
             exp_annotations:
               summary: "kube-state-metrics isn't reporting PVs or PVCs"
               description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
-      - eval_time: 71m
+      - eval_time: 72m
         alertname: KubeStateMetricsStorageMetricsMissing
         exp_alerts:
           - exp_labels: {severity: warning, job: kubernetes-service-endpoints, service: kube-state-metrics}
@@ -720,7 +720,7 @@ tests:
           - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
             exp_annotations:
               summary: "kube-state-metrics hasn't reported PVs or PVCs for an hour"
-              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping has expired, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved when it expired even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping expired at the hour, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved then even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
 
   # kube-state-metrics stops reporting PVs but still reports claims: the
   # mapping is carried, not dropped.
@@ -1499,7 +1499,7 @@ tests:
           - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
             exp_annotations:
               summary: "kube-state-metrics hasn't reported PVs or PVCs for an hour"
-              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping has expired, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved when it expired even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping expired at the hour, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved then even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
 
   # Decoys that defeat only one pin: an NFS-shaped PV series with the right
   # job and service but another namespace, and one from another Service on
@@ -1527,3 +1527,143 @@ tests:
             exp_annotations:
               summary: "PVC harbor/reg usage critical"
               description: "PVC harbor/reg is 96.00% full."
+
+  # The outage moves from PVs (11m to 41m) to claims (from 41m): neither side
+  # has been gone an hour at 75m, so the mapping is still carried and the
+  # critical hasn't fired; the mapping drops when claims reach the hour (100m)
+  # and the critical fires 2 minutes later.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '96x120'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '100x120'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="media", persistentvolumeclaim="movies", volumename="pv-movies"}'
+        values: '1x40 stale'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
+        values: '1x10 stale _x29 1x80'
+    promql_expr_test:
+      - expr: count(persistentvolumeclaim:nfs_volume:info)
+        eval_time: 99m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(persistentvolumeclaim:nfs_volume:info)
+        eval_time: 100m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: KubeStateMetricsStorageMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "kube-state-metrics isn't reporting PVs or PVCs"
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+      - eval_time: 101m
+        alertname: KubeStateMetricsStorageMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "kube-state-metrics isn't reporting PVs or PVCs"
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+      - eval_time: 102m
+        alertname: KubeStateMetricsStorageMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "kube-state-metrics isn't reporting PVs or PVCs"
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+          - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "kube-state-metrics hasn't reported PVs or PVCs for an hour"
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping expired at the hour, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved then even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+
+  # A static nfs-csi PV with a storage class and an NFS-shaped handle whose
+  # directory isn't its own name isn't trusted: its claim keeps its
+  # per-PVC alert.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="st", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="st", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="app", persistentvolumeclaim="st", volumename="static-pv"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="static-pv", csi_driver="nfs.csi.k8s.io", storageclass="nfs-static", csi_volume_handle="sith.example#volume1/shares#media##"}'
+        values: '1x40'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: NFSVolumeUsageCritical, exp_alerts: []}
+      - eval_time: 10m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: app, persistentvolumeclaim: st}
+            exp_annotations:
+              summary: "PVC app/st usage critical"
+              description: "PVC app/st is 96.00% full."
+
+  # Two nfs-csi PVs with the same handle (a re-attached copy of a provisioned
+  # PV) don't break the rule: the one the handle names is mapped, the copy
+  # isn't, and an unrelated static PV keeps its mapping. Handles with no
+  # third field or an empty one aren't mapped.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="a", instance="n1"}'
+        values: '10x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="a", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="b", instance="n1"}'
+        values: '10x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="b", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="c", instance="n1"}'
+        values: '10x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="c", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="nofield", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="nofield", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="empty", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="empty", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="app", persistentvolumeclaim="a", volumename="pv-a"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="app", persistentvolumeclaim="b", volumename="pv-b"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="app", persistentvolumeclaim="c", volumename="pv-c"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="app", persistentvolumeclaim="nofield", volumename="pv-n"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="app", persistentvolumeclaim="empty", volumename="pv-e"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="pv-a", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s#pv-b##"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="pv-b", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s#pv-b##"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="pv-n", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="pv-e", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s##"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", persistentvolume="pv-c", nfs_server="sith.example", nfs_path="/volume1/c"}'
+        values: '1x40'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info
+        eval_time: 10m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="b", persistentvolume="pv-b", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="c", persistentvolume="pv-c", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: app, persistentvolumeclaim: empty}
+            exp_annotations:
+              summary: "PVC app/empty usage critical"
+              description: "PVC app/empty is 96.00% full."
+          - exp_labels: {severity: critical, namespace: app, persistentvolumeclaim: nofield}
+            exp_annotations:
+              summary: "PVC app/nofield usage critical"
+              description: "PVC app/nofield is 96.00% full."
