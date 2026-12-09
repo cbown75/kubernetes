@@ -235,35 +235,47 @@ spec:
                   max by (persistentvolume, nfs_server, nfs_volume) (
                     label_replace(
                       max by (persistentvolume, nfs_server, nfs_path) (
-                        kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_path=~"/volume[0-9]+(/.*)?", nfs_path!~".*/[.][.](/.*)?"}),
+                        kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_path=~"/volume[0-9]+(/.*)?", nfs_path!~".*/[.][.](/.*)?"}),
                       "nfs_volume", "$1", "nfs_path", "(/volume[0-9]+).*")
                     or
                     label_replace(
                       label_replace(
                         max by (persistentvolume, csi_volume_handle) (
-                          kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", csi_driver="nfs.csi.k8s.io", storageclass!="", csi_volume_handle=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#(.*[/#])?[.][.]([/#].*)?"}),
+                          kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", csi_driver="nfs.csi.k8s.io", storageclass!="", csi_volume_handle=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#(.*[/#])?[.][.]([/#].*)?"}),
                         "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
                       "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#/?(volume[0-9]+).*")
                   )
+              # Set each evaluation while kube-state-metrics reports both PVCs
+              # and PVs; bounds how long the mapping below is carried.
+              - record: kube_state_metrics:storage_info_seen:timestamp
+                expr: >-
+                  vector(time())
+                  and on () count(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
+                  and on () count(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})
               # Joins bound claims to their PV's volume. A PV with more than
               # one candidate (two kube-state-metrics pods disagreeing, or a
               # series from elsewhere) isn't mapped, so its claims keep their
               # per-PVC alerts. While kube-state-metrics reports no claims or
               # no PVs (a failed scrape, a restart or an outage) the rule
-              # repeats its previous result, minus each row that whichever
-              # side is still reported contradicts: its claim missing or
-              # shown bound to a different PV or to none, or its PV missing
-              # or shown with a different (or no) NFS volume. Changes on the
-              # missing side can't be seen, so a row can be stale until it
-              # returns.
-              # KubeStateMetricsStorageMetricsMissing reports that state. A
-              # gap of 5m or more in rule evaluation (a Prometheus restart)
-              # drops the carried result and the per-PVC alerts return.
-              # The kube-state-metrics inputs are read only from its scrape
-              # job, and reads of these rules' output skip series that carry
-              # job or instance labels. That only screens out plain copies
-              # from other targets: an honor_labels target can set those
-              # labels itself, and remote write can add anything (BOW-909). Keep this rule below
+              # repeats its previous result, for at most an hour after it last
+              # reported both, minus each row that whichever side is still
+              # reported contradicts: its claim missing or shown bound to a
+              # different PV or to none, or its PV missing or shown with a
+              # different (or no) NFS volume. Changes on the missing side
+              # can't be seen, so a row can be stale until it returns. After
+              # the hour the per-PVC alerts return. A gap of 5m or more in
+              # rule evaluation (a Prometheus restart) also drops the carried
+              # result.
+              # The kube-state-metrics inputs are read only from the
+              # kubernetes-service-endpoints scrape of the Service named
+              # kube-state-metrics (PVs also from namespace monitoring), not
+              # from Alloy's remote-written copy; renaming that job or
+              # Service means updating these selectors. Reads of these rules'
+              # output skip series that carry job or instance labels. That
+              # only screens out plain copies from other targets: another
+              # Service with that name, an honor_labels target setting those
+              # labels itself, or remote write can still get through
+              # (BOW-909). Keep this rule below
               # persistentvolume:nfs_volume:candidates; if reordered it reads
               # candidates one evaluation old.
               - record: persistentvolumeclaim:nfs_volume:info
@@ -285,7 +297,7 @@ spec:
                   (
                     (
                       persistentvolumeclaim:nfs_volume:info{job="", instance=""}
-                      unless on () (count(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) and on () count(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}))
+                      and on () count_over_time(kube_state_metrics:storage_info_seen:timestamp{job="", instance=""}[1h])
                     )
                     unless on (namespace, persistentvolumeclaim, persistentvolume, nfs_server, nfs_volume)
                     (
@@ -298,7 +310,7 @@ spec:
                       )
                       or
                       (
-                        (persistentvolumeclaim:nfs_volume:info{job="", instance=""} and on () count(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}))
+                        (persistentvolumeclaim:nfs_volume:info{job="", instance=""} and on () count(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}))
                         unless on (persistentvolume, nfs_server, nfs_volume)
                         (
                           persistentvolume:nfs_volume:candidates{job="", instance=""}
@@ -315,7 +327,15 @@ spec:
                   severity: warning
                 annotations:
                   summary: "kube-state-metrics isn't reporting PVs or PVCs"
-                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes. The NFS volume mapping is carried from before the gap, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume; PVC Pending and PV lifecycle alerts are blind too. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
+                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+              - alert: KubeStateMetricsStorageMetricsMissing
+                expr: absent(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
+                for: 1h
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "kube-state-metrics hasn't reported PVs or PVCs for an hour"
+                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping has expired, so NFS claims are back on per-PVC alerts. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
               # The mapping is on the many side, so a claim briefly mapped to
               # two volumes counts toward both instead of failing the
               # expression. The consumers re-check the recorded labels and
