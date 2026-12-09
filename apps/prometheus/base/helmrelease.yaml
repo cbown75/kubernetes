@@ -216,66 +216,74 @@ spec:
                   description: "StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} has unready replicas (delta {{ $value }})."
           - name: storage.rules
             rules:
-              # Maps each NFS-backed PVC to its server and Synology volume
+              # Maps each NFS-backed PV to its server and Synology volume
               # (/volumeN). Every PVC on a volume reports that whole volume's
               # usage, so the NFSVolumeUsage alerts below fire once per volume
               # and the per-PVC alerts skip these claims. Static PVs carry
-              # nfs_server/nfs_path; nfs-csi PVs carry
-              # "server#volume1/share#..." in the volume handle. A PV that
-              # doesn't match either form, or whose server has characters
-              # outside [a-z0-9.-] (the labels end up in Slack text), or
-              # whose path has a ".." segment, isn't mapped and keeps its
-              # per-PVC alerts. Assumes every PV names
-              # the NAS the same way and no shared folder has a quota (a quota
-              # would make that share report its own capacity).
-              # Claims and PVs that kube-state-metrics currently reports use
-              # their current binding; ones it has stopped reporting (a scrape
-              # gap) keep their last mapping for 15m, so a gap doesn't bring
-              # back the per-PVC alerts. topk keeps one mapping per PV if a
-              # gap spans a PV recreated on another volume.
+              # nfs_server/nfs_path; provisioned nfs-csi PVs (ones with a
+              # storage class) carry "server#volume1/share#..." in the volume
+              # handle, which static ones needn't. A PV that
+              # doesn't match either form, whose server isn't a lowercase
+              # hostname (the labels end up in Slack text) or whose path has a
+              # ".." segment isn't mapped and keeps its per-PVC alerts.
+              # Assumes every PV names the NAS the same way and no shared
+              # folder has a quota (a quota would make that share report its
+              # own capacity). Aggregating before label_replace keeps extra
+              # input labels from colliding.
+              - record: persistentvolume:nfs_volume:candidates
+                expr: >-
+                  max by (persistentvolume, nfs_server, nfs_volume) (
+                    label_replace(
+                      max by (persistentvolume, nfs_server, nfs_path) (
+                        kube_persistentvolume_info{nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_path=~"/volume[0-9]+(/.*)?", nfs_path!~".*/[.][.](/.*)?"}),
+                      "nfs_volume", "$1", "nfs_path", "(/volume[0-9]+).*")
+                    or
+                    label_replace(
+                      label_replace(
+                        max by (persistentvolume, csi_volume_handle) (
+                          kube_persistentvolume_info{csi_driver="nfs.csi.k8s.io", storageclass!="", csi_volume_handle=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#(.*[/#])?[.][.]([/#].*)?"}),
+                        "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
+                      "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#/?(volume[0-9]+).*")
+                  )
+              # Joins bound claims to their PV's volume. A PV with more than
+              # one candidate (two kube-state-metrics pods disagreeing, or a
+              # series from elsewhere) isn't mapped, so its claims keep their
+              # per-PVC alerts. While kube-state-metrics reports no claims or
+              # no PVs (a failed scrape, a restart or an outage) the rule
+              # repeats its previous result, which already reflects the newest
+              # bindings; FluxMetricsMissing (also fed by kube-state-metrics)
+              # reports the outage. Series with job or instance labels came
+              # from a scrape, not from these rules, and are ignored.
               - record: persistentvolumeclaim:nfs_volume:info
                 expr: >-
-                  max by (namespace, persistentvolumeclaim, nfs_server, nfs_volume) (
-                    label_replace(
-                      max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info{volumename!=""})
-                      or
-                      (max by (namespace, persistentvolumeclaim, volumename) (last_over_time(kube_persistentvolumeclaim_info{volumename!=""}[15m]))
-                        unless on (namespace, persistentvolumeclaim) kube_persistentvolumeclaim_info),
-                      "persistentvolume", "$1", "volumename", "(.+)")
-                    * on (persistentvolume) group_left (nfs_server, nfs_volume)
-                    topk by (persistentvolume) (1,
-                      max by (persistentvolume, nfs_server, nfs_volume) (
-                        label_replace(kube_persistentvolume_info{nfs_server=~"[a-z0-9.-]+", nfs_path=~"/volume[0-9]+(/.*)?", nfs_path!~".*/[.][.](/.*)?"},
-                          "nfs_volume", "$1", "nfs_path", "(/volume[0-9]+).*")
-                        or
-                        label_replace(
-                          label_replace(kube_persistentvolume_info{csi_driver="nfs.csi.k8s.io", csi_volume_handle=~"[a-z0-9.-]+#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#[^#]*/[.][.]([/#].*)?"},
-                            "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
-                          "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#/?(volume[0-9]+).*")
-                      )
-                      or
+                  (
+                    max by (namespace, persistentvolumeclaim, nfs_server, nfs_volume) (
+                      label_replace(
+                        max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info{volumename!=""}),
+                        "persistentvolume", "$1", "volumename", "(.+)")
+                      * on (persistentvolume) group_left (nfs_server, nfs_volume)
                       (
-                        max by (persistentvolume, nfs_server, nfs_volume) (
-                          label_replace(last_over_time(kube_persistentvolume_info{nfs_server=~"[a-z0-9.-]+", nfs_path=~"/volume[0-9]+(/.*)?", nfs_path!~".*/[.][.](/.*)?"}[15m]),
-                            "nfs_volume", "$1", "nfs_path", "(/volume[0-9]+).*")
-                          or
-                          label_replace(
-                            label_replace(last_over_time(kube_persistentvolume_info{csi_driver="nfs.csi.k8s.io", csi_volume_handle=~"[a-z0-9.-]+#/?volume[0-9]+([/#].*)?", csi_volume_handle!~"[^#]*#[^#]*/[.][.]([/#].*)?"}[15m]),
-                              "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
-                            "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#/?(volume[0-9]+).*")
-                        )
-                        unless on (persistentvolume) kube_persistentvolume_info)
+                        persistentvolume:nfs_volume:candidates{job="", instance=""}
+                        and on (persistentvolume)
+                        (count by (persistentvolume) (persistentvolume:nfs_volume:candidates{job="", instance=""}) == 1)
+                      )
                     )
+                  )
+                  or
+                  (
+                    persistentvolumeclaim:nfs_volume:info{job="", instance=""}
+                    unless on () (count(kube_persistentvolumeclaim_info) and on () count(kube_persistentvolume_info))
                   )
               # The mapping is on the many side, so a claim briefly mapped to
               # two volumes counts toward both instead of failing the
               # expression. The consumers re-check the recorded labels and
-              # value because Prometheus also accepts series from remote
-              # write and from honor_labels scrapes.
+              # value and skip scraped series, because Prometheus also
+              # accepts series under this name from honor_labels scrapes and
+              # remote write (BOW-909).
               - alert: NFSVolumeUsageHigh
                 expr: >-
                   max by (nfs_server, nfs_volume) (
-                    (persistentvolumeclaim:nfs_volume:info{nfs_server=~"[a-z0-9.-]+", nfs_volume=~"/volume[0-9]+"} == 1)
+                    (persistentvolumeclaim:nfs_volume:info{job="", instance="", nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_volume=~"/volume[0-9]+"} == 1)
                     * on (namespace, persistentvolumeclaim) group_left ()
                     (max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100)
                   ) > 85
@@ -283,12 +291,12 @@ spec:
                 labels:
                   severity: warning
                 annotations:
-                  summary: "NFS volume {{ $labels.nfs_server }}:{{ $labels.nfs_volume }} usage high"
+                  summary: "NFS volume `{{ $labels.nfs_server }}:{{ $labels.nfs_volume }}` usage high"
                   description: 'NFS volume `{{ $labels.nfs_server }}:{{ $labels.nfs_volume }}` is {{ printf "%.2f" $value }}% full.'
               - alert: NFSVolumeUsageCritical
                 expr: >-
                   max by (nfs_server, nfs_volume) (
-                    (persistentvolumeclaim:nfs_volume:info{nfs_server=~"[a-z0-9.-]+", nfs_volume=~"/volume[0-9]+"} == 1)
+                    (persistentvolumeclaim:nfs_volume:info{job="", instance="", nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_volume=~"/volume[0-9]+"} == 1)
                     * on (namespace, persistentvolumeclaim) group_left ()
                     (max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100)
                   ) > 95
@@ -296,13 +304,13 @@ spec:
                 labels:
                   severity: critical
                 annotations:
-                  summary: "NFS volume {{ $labels.nfs_server }}:{{ $labels.nfs_volume }} usage critical"
+                  summary: "NFS volume `{{ $labels.nfs_server }}:{{ $labels.nfs_volume }}` usage critical"
                   description: 'NFS volume `{{ $labels.nfs_server }}:{{ $labels.nfs_volume }}` is {{ printf "%.2f" $value }}% full.'
               # PVC usage high
               - alert: PersistentVolumeUsageHigh
                 expr: >-
                   max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 85
-                  unless on (namespace, persistentvolumeclaim) (persistentvolumeclaim:nfs_volume:info{nfs_server=~"[a-z0-9.-]+", nfs_volume=~"/volume[0-9]+"} == 1)
+                  unless on (namespace, persistentvolumeclaim) (persistentvolumeclaim:nfs_volume:info{job="", instance="", nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_volume=~"/volume[0-9]+"} == 1)
                 for: 10m
                 labels:
                   severity: warning
@@ -313,7 +321,7 @@ spec:
               - alert: PersistentVolumeUsageCritical
                 expr: >-
                   max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 95
-                  unless on (namespace, persistentvolumeclaim) (persistentvolumeclaim:nfs_volume:info{nfs_server=~"[a-z0-9.-]+", nfs_volume=~"/volume[0-9]+"} == 1)
+                  unless on (namespace, persistentvolumeclaim) (persistentvolumeclaim:nfs_volume:info{job="", instance="", nfs_server=~"[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*", nfs_volume=~"/volume[0-9]+"} == 1)
                 for: 5m
                 labels:
                   severity: critical
