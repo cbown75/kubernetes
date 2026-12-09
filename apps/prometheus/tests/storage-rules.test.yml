@@ -1,4 +1,5 @@
-# promtool unit tests for the BOW-903 alerts in storage.rules
+# promtool unit tests for storage.rules: the BOW-903 alerts and the BOW-908
+# NFS volume usage alerts
 # (../base/helmrelease.yaml). Run with rules-test.sh.
 rule_files:
   - alerting_rules.yml
@@ -200,3 +201,148 @@ tests:
             exp_annotations:
               summary: "PVC ns/imm pending"
               description: "PVC ns/imm has been Pending for 15 minutes. Check the provisioner logs for its storage class."
+
+  # NFS volume usage (BOW-908). Two static PVs and one nfs-csi PV on
+  # sith:/volume1 at 96% give one NFSVolumeUsageCritical and no per-PVC
+  # alerts. An iSCSI claim and an nfs-csi PV with an unparseable handle keep
+  # their per-PVC alerts; holocron at 10% stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '96x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '100x30'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="tv", instance="n2"}'
+        values: '96x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="tv", instance="n2"}'
+        values: '100x30'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="cfg", instance="n1"}'
+        values: '96x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="cfg", instance="n1"}'
+        values: '100x30'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="harbor", persistentvolumeclaim="reg", instance="n1"}'
+        values: '96x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="harbor", persistentvolumeclaim="reg", instance="n1"}'
+        values: '100x30'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="odd", instance="n1"}'
+        values: '96x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="odd", instance="n1"}'
+        values: '100x30'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="holo", instance="n1"}'
+        values: '10x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="holo", instance="n1"}'
+        values: '100x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="movies", volumename="pv-movies"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="tv", volumename="pv-tv"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="cfg", volumename="pvc-cfg"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="harbor", persistentvolumeclaim="reg", volumename="pvc-reg"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="odd", volumename="pv-odd"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="holo", volumename="pv-holo"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-tv", nfs_server="sith.example", nfs_path="/volume1/tv"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pvc-cfg", csi_driver="nfs.csi.k8s.io", csi_volume_handle="sith.example#volume1/k8s#pvc-cfg##"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pvc-reg", csi_driver="csi.san.synology.com", csi_volume_handle="0b5c3c1e"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-odd", csi_driver="nfs.csi.k8s.io", csi_volume_handle="my-static-volume"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-holo", nfs_server="holocron.example", nfs_path="/volume1/holo"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info
+        eval_time: 10m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="cfg", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="holo", nfs_server="holocron.example", nfs_volume="/volume1"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NFSVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume sith.example:/volume1 usage critical"
+              description: "NFS volume sith.example:/volume1 is 96.00% full."
+      - eval_time: 15m
+        alertname: NFSVolumeUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume sith.example:/volume1 usage high"
+              description: "NFS volume sith.example:/volume1 is 96.00% full."
+      - eval_time: 10m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: harbor, persistentvolumeclaim: reg}
+            exp_annotations:
+              summary: "PVC harbor/reg usage critical"
+              description: "PVC harbor/reg is 96.00% full."
+          - exp_labels: {severity: critical, namespace: media, persistentvolumeclaim: odd}
+            exp_annotations:
+              summary: "PVC media/odd usage critical"
+              description: "PVC media/odd is 96.00% full."
+
+  # A kube-state-metrics gap (one stale sample, then nothing for 8 minutes)
+  # doesn't resolve the NFS alert or bring back the per-PVC alert.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="movies", volumename="pv-movies"}'
+        values: '1x20 stale _x8 1x10'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
+        values: '1x20 stale _x8 1x10'
+    alert_rule_test:
+      - eval_time: 26m
+        alertname: NFSVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume sith.example:/volume1 usage critical"
+              description: "NFS volume sith.example:/volume1 is 96.00% full."
+      - {eval_time: 28m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
+
+  # A rebind seen by two kube-state-metrics pods maps one claim to two
+  # volumes; it counts toward both instead of failing the NFS alerts.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="a", instance="n1"}'
+        values: '96x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="a", instance="n1"}'
+        values: '100x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="a", volumename="pv-old", instance="ksm-old"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="a", volumename="pv-new", instance="ksm-new"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-old", nfs_server="sith.example", nfs_path="/volume1/a"}'
+        values: '1x30'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-new", nfs_server="holocron.example", nfs_path="/volume1/a"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NFSVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume sith.example:/volume1 usage critical"
+              description: "NFS volume sith.example:/volume1 is 96.00% full."
+          - exp_labels: {severity: critical, nfs_server: holocron.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume holocron.example:/volume1 usage critical"
+              description: "NFS volume holocron.example:/volume1 is 96.00% full."
+      - {eval_time: 10m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
