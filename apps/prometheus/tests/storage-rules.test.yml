@@ -690,8 +690,21 @@ tests:
         values: '1x40'
       - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
         values: '1x10 stale'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info
+        eval_time: 25m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", persistentvolume="pv-movies", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
     alert_rule_test:
       - {eval_time: 25m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
+      - eval_time: 25m
+        alertname: NFSVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume `sith.example:/volume1` usage critical"
+              description: "NFS volume `sith.example:/volume1` is 96.00% full."
 
   # A PV recreated under the same name on iSCSI unmaps its claim at once.
   - interval: 1m
@@ -831,7 +844,7 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: "kube-state-metrics isn't reporting PVs or PVCs"
-              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes, so the NFS volume mapping is frozen at its last result. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes. The NFS volume mapping is carried from before the gap, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume; PVC Pending and PV lifecycle alerts are blind too. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
 
   # A ReadWriteMany claim mounted on two nodes (one kubelet series each)
   # gives one NFS alert with the higher value.
@@ -871,8 +884,29 @@ tests:
         values: '1x10 stale'
       - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
         values: '1x40'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info
+        eval_time: 25m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", persistentvolume="pv-movies", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
     alert_rule_test:
       - {eval_time: 25m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
+      - eval_time: 25m
+        alertname: NFSVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume `sith.example:/volume1` usage critical"
+              description: "NFS volume `sith.example:/volume1` is 96.00% full."
+      - {eval_time: 20m, alertname: KubeStateMetricsStorageMetricsMissing, exp_alerts: []}
+      - eval_time: 26m
+        alertname: KubeStateMetricsStorageMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "kube-state-metrics isn't reporting PVs or PVCs"
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes. The NFS volume mapping is carried from before the gap, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume; PVC Pending and PV lifecycle alerts are blind too. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
 
   # Guards that only matter for odd inputs: a mapping series with a bad
   # nfs_volume, an nfs-csi PV with two series that differ in a preset
@@ -936,3 +970,93 @@ tests:
             exp_annotations:
               summary: "PVC app/y usage critical"
               description: "PVC app/y is 96.00% full."
+
+  # A claim that goes back to unbound while kube-state-metrics reports no
+  # PVs loses its carried mapping.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="movies", volumename="pv-movies"}'
+        values: '1x11 stale'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="movies", volumename=""}'
+        values: '_x12 1x28'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
+        values: '1x9 stale'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info
+        eval_time: 15m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: media, persistentvolumeclaim: movies}
+            exp_annotations:
+              summary: "PVC media/movies usage critical"
+              description: "PVC media/movies is 96.00% full."
+
+  # A claim seen bound to two PVs that settles on one while kube-state-metrics
+  # reports no PVs keeps only the binding still shown.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="c", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="c", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="c", volumename="pv-x", instance="ksm-a"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="c", volumename="pv-y", instance="ksm-b"}'
+        values: '1x11 stale'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-x", nfs_server="sith.example", nfs_path="/volume1/x"}'
+        values: '1x9 stale'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-y", nfs_server="sith.example", nfs_path="/volume2/y"}'
+        values: '1x9 stale'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info
+        eval_time: 20m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="c", persistentvolume="pv-x", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+
+  # While kube-state-metrics reports no claims, a PV recreated under the
+  # same name on iSCSI drops the carried mapping, and a scraped copy of the
+  # mapping (job and instance set) isn't carried.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="tv", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="tv", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="movies", volumename="pv-movies"}'
+        values: '1x9 stale'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="tv", volumename="pv-tv"}'
+        values: '1x9 stale'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
+        values: '1x11 stale'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", csi_driver="csi.san.synology.com", csi_volume_handle="0b5c3c1e"}'
+        values: '_x12 1x28'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-tv", nfs_server="sith.example", nfs_path="/volume1/tv"}'
+        values: '1x40'
+      - series: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="old", persistentvolume="pv-old", nfs_server="sith.example", nfs_volume="/volume1", job="kubernetes-pods", instance="10.0.0.9:8080"}'
+        values: '1x40'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info{job="", instance=""}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", persistentvolume="pv-tv", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: media, persistentvolumeclaim: movies}
+            exp_annotations:
+              summary: "PVC media/movies usage critical"
+              description: "PVC media/movies is 96.00% full."

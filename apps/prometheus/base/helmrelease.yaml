@@ -250,9 +250,11 @@ spec:
               # series from elsewhere) isn't mapped, so its claims keep their
               # per-PVC alerts. While kube-state-metrics reports no claims or
               # no PVs (a failed scrape, a restart or an outage) the rule
-              # repeats its previous result, which already reflects the newest
-              # bindings, minus any claim that kube-state-metrics still shows
-              # bound to a different PV (or to none).
+              # repeats its previous result, minus each row that whichever
+              # side is still reported contradicts: a claim shown bound to a
+              # different PV or to none, or a PV shown with a different (or
+              # no) NFS volume. Changes on the missing side can't be seen, so
+              # a row can be stale until it returns.
               # KubeStateMetricsStorageMetricsMissing reports that state. A
               # gap of 5m or more in rule evaluation (a Prometheus restart)
               # drops the carried result and the per-PVC alerts return.
@@ -260,9 +262,9 @@ spec:
               # instance labels. That only screens out plain scraped copies:
               # an honor_labels target that exposes empty job and instance
               # labels, or remote write, can still add series that pass
-              # (BOW-909). This rule must stay below
-              # persistentvolume:nfs_volume:candidates in this group so it
-              # reads the same evaluation's candidates.
+              # (BOW-909). Keep this rule below
+              # persistentvolume:nfs_volume:candidates; if reordered it reads
+              # candidates one evaluation old.
               - record: persistentvolumeclaim:nfs_volume:info
                 expr: >-
                   (
@@ -284,13 +286,25 @@ spec:
                       persistentvolumeclaim:nfs_volume:info{job="", instance=""}
                       unless on () (count(kube_persistentvolumeclaim_info) and on () count(kube_persistentvolume_info))
                     )
-                    unless on (namespace, persistentvolumeclaim)
+                    unless on (namespace, persistentvolumeclaim, persistentvolume, nfs_server, nfs_volume)
                     (
-                      label_replace(
-                        max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info),
-                        "persistentvolume", "$1", "volumename", "(.*)")
-                      unless on (namespace, persistentvolumeclaim, persistentvolume)
-                      persistentvolumeclaim:nfs_volume:info{job="", instance=""}
+                      (
+                        (persistentvolumeclaim:nfs_volume:info{job="", instance=""} and on (namespace, persistentvolumeclaim) kube_persistentvolumeclaim_info)
+                        unless on (namespace, persistentvolumeclaim, persistentvolume)
+                        label_replace(
+                          max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info),
+                          "persistentvolume", "$1", "volumename", "(.*)")
+                      )
+                      or
+                      (
+                        (persistentvolumeclaim:nfs_volume:info{job="", instance=""} and on (persistentvolume) kube_persistentvolume_info)
+                        unless on (persistentvolume, nfs_server, nfs_volume)
+                        (
+                          persistentvolume:nfs_volume:candidates{job="", instance=""}
+                          and on (persistentvolume)
+                          (count by (persistentvolume) (persistentvolume:nfs_volume:candidates{job="", instance=""}) == 1)
+                        )
+                      )
                     )
                   )
               - alert: KubeStateMetricsStorageMetricsMissing
@@ -300,7 +314,7 @@ spec:
                   severity: warning
                 annotations:
                   summary: "kube-state-metrics isn't reporting PVs or PVCs"
-                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes, so the NFS volume mapping is frozen at its last result. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
+                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes. The NFS volume mapping is carried from before the gap, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume; PVC Pending and PV lifecycle alerts are blind too. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
               # The mapping is on the many side, so a claim briefly mapped to
               # two volumes counts toward both instead of failing the
               # expression. The consumers re-check the recorded labels and
