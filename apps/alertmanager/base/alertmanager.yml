@@ -116,3 +116,8 @@ inhibit_rules:
     target_matchers:
       - alertname="PersistentVolumeUsageHigh"
     equal: ["namespace", "persistentvolumeclaim"]
+  - source_matchers:
+      - alertname="NFSVolumeUsageCritical"
+    target_matchers:
+      - alertname="NFSVolumeUsageHigh"
+    equal: ["nfs_server", "nfs_volume"]

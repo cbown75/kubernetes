@@ -216,9 +216,62 @@ spec:
                   description: "StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} has unready replicas (delta {{ $value }})."
           - name: storage.rules
             rules:
+              # Maps each NFS-backed PVC to its server and Synology volume
+              # (the first path component, /volume1). Every PVC on a volume
+              # reports that whole volume's usage, so the NFSVolumeUsage
+              # alerts below fire once per volume and the per-PVC alerts skip
+              # these claims. Static PVs carry nfs_server/nfs_path; nfs-csi
+              # PVs carry "server#volume1/share#..." in the volume handle.
+              # If kube-state-metrics is down this series is empty and the
+              # per-PVC alerts cover the NFS claims again.
+              - record: persistentvolumeclaim:nfs_volume:info
+                expr: >-
+                  max by (namespace, persistentvolumeclaim, nfs_server, nfs_volume) (
+                    label_replace(
+                      max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info),
+                      "persistentvolume", "$1", "volumename", "(.+)")
+                    * on (persistentvolume) group_left (nfs_server, nfs_volume)
+                    max by (persistentvolume, nfs_server, nfs_volume) (
+                      label_replace(kube_persistentvolume_info{nfs_server!=""},
+                        "nfs_volume", "$1", "nfs_path", "(/[^/]+).*")
+                      or
+                      label_replace(
+                        label_replace(kube_persistentvolume_info{csi_driver="nfs.csi.k8s.io"},
+                          "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
+                        "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#([^/#]+).*")
+                    )
+                  )
+              - alert: NFSVolumeUsageHigh
+                expr: >-
+                  max by (nfs_server, nfs_volume) (
+                    max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100
+                    * on (namespace, persistentvolumeclaim) group_left (nfs_server, nfs_volume)
+                    persistentvolumeclaim:nfs_volume:info
+                  ) > 85
+                for: 10m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "NFS volume {{ $labels.nfs_server }}:{{ $labels.nfs_volume }} usage high"
+                  description: 'NFS volume {{ $labels.nfs_server }}:{{ $labels.nfs_volume }} is {{ printf "%.2f" $value }}% full.'
+              - alert: NFSVolumeUsageCritical
+                expr: >-
+                  max by (nfs_server, nfs_volume) (
+                    max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100
+                    * on (namespace, persistentvolumeclaim) group_left (nfs_server, nfs_volume)
+                    persistentvolumeclaim:nfs_volume:info
+                  ) > 95
+                for: 5m
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "NFS volume {{ $labels.nfs_server }}:{{ $labels.nfs_volume }} usage critical"
+                  description: 'NFS volume {{ $labels.nfs_server }}:{{ $labels.nfs_volume }} is {{ printf "%.2f" $value }}% full.'
               # PVC usage high
               - alert: PersistentVolumeUsageHigh
-                expr: max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 85
+                expr: >-
+                  max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 85
+                  unless on (namespace, persistentvolumeclaim) persistentvolumeclaim:nfs_volume:info
                 for: 10m
                 labels:
                   severity: warning
@@ -227,7 +280,9 @@ spec:
                   description: 'PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is {{ printf "%.2f" $value }}% full.'
               # PVC usage critical
               - alert: PersistentVolumeUsageCritical
-                expr: max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 95
+                expr: >-
+                  max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100 > 95
+                  unless on (namespace, persistentvolumeclaim) persistentvolumeclaim:nfs_volume:info
                 for: 5m
                 labels:
                   severity: critical
