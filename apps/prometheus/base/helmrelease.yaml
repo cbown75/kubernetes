@@ -251,13 +251,22 @@ spec:
               # per-PVC alerts. While kube-state-metrics reports no claims or
               # no PVs (a failed scrape, a restart or an outage) the rule
               # repeats its previous result, which already reflects the newest
-              # bindings; FluxMetricsMissing (also fed by kube-state-metrics)
-              # reports the outage. Series with job or instance labels came
-              # from a scrape, not from these rules, and are ignored.
+              # bindings, minus any claim that kube-state-metrics still shows
+              # bound to a different PV (or to none).
+              # KubeStateMetricsStorageMetricsMissing reports that state. A
+              # gap of 5m or more in rule evaluation (a Prometheus restart)
+              # drops the carried result and the per-PVC alerts return.
+              # Reads of these rules' output skip series that carry job or
+              # instance labels. That only screens out plain scraped copies:
+              # an honor_labels target that exposes empty job and instance
+              # labels, or remote write, can still add series that pass
+              # (BOW-909). This rule must stay below
+              # persistentvolume:nfs_volume:candidates in this group so it
+              # reads the same evaluation's candidates.
               - record: persistentvolumeclaim:nfs_volume:info
                 expr: >-
                   (
-                    max by (namespace, persistentvolumeclaim, nfs_server, nfs_volume) (
+                    max by (namespace, persistentvolumeclaim, persistentvolume, nfs_server, nfs_volume) (
                       label_replace(
                         max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info{volumename!=""}),
                         "persistentvolume", "$1", "volumename", "(.+)")
@@ -271,15 +280,33 @@ spec:
                   )
                   or
                   (
-                    persistentvolumeclaim:nfs_volume:info{job="", instance=""}
-                    unless on () (count(kube_persistentvolumeclaim_info) and on () count(kube_persistentvolume_info))
+                    (
+                      persistentvolumeclaim:nfs_volume:info{job="", instance=""}
+                      unless on () (count(kube_persistentvolumeclaim_info) and on () count(kube_persistentvolume_info))
+                    )
+                    unless on (namespace, persistentvolumeclaim)
+                    (
+                      label_replace(
+                        max by (namespace, persistentvolumeclaim, volumename) (kube_persistentvolumeclaim_info),
+                        "persistentvolume", "$1", "volumename", "(.*)")
+                      unless on (namespace, persistentvolumeclaim, persistentvolume)
+                      persistentvolumeclaim:nfs_volume:info{job="", instance=""}
+                    )
                   )
+              - alert: KubeStateMetricsStorageMetricsMissing
+                expr: absent(kube_persistentvolume_info) or absent(kube_persistentvolumeclaim_info)
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "kube-state-metrics isn't reporting PVs or PVCs"
+                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes, so the NFS volume mapping is frozen at its last result. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
               # The mapping is on the many side, so a claim briefly mapped to
               # two volumes counts toward both instead of failing the
               # expression. The consumers re-check the recorded labels and
-              # value and skip scraped series, because Prometheus also
-              # accepts series under this name from honor_labels scrapes and
-              # remote write (BOW-909).
+              # value and skip series that carry job or instance labels,
+              # since other sources can add series under this name; see
+              # BOW-909 for what still gets through.
               - alert: NFSVolumeUsageHigh
                 expr: >-
                   max by (nfs_server, nfs_volume) (

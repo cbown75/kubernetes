@@ -337,15 +337,15 @@ tests:
       - expr: persistentvolumeclaim:nfs_volume:info
         eval_time: 10m
         exp_samples:
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", persistentvolume="pv-movies", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", persistentvolume="pv-tv", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="cfg", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="cfg", persistentvolume="pvc-cfg", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="slash", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="slash", persistentvolume="pvc-slash", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="holo", nfs_server="holocron.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="holo", persistentvolume="pv-holo", nfs_server="holocron.example", nfs_volume="/volume1"}'
             value: 1
     alert_rule_test:
       - eval_time: 10m
@@ -466,7 +466,7 @@ tests:
       - expr: persistentvolumeclaim:nfs_volume:info
         eval_time: 26m
         exp_samples:
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", persistentvolume="pv-movies", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
     alert_rule_test:
       - eval_time: 26m
@@ -504,9 +504,9 @@ tests:
       - expr: persistentvolumeclaim:nfs_volume:info
         eval_time: 12m
         exp_samples:
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", nfs_server="holocron.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", persistentvolume="pv-movies", nfs_server="holocron.example", nfs_volume="/volume1"}'
             value: 1
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", persistentvolume="pv-tv", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
 
   # The same recreate followed by a kube-state-metrics outage keeps the new
@@ -535,9 +535,9 @@ tests:
       - expr: persistentvolumeclaim:nfs_volume:info
         eval_time: 25m
         exp_samples:
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", nfs_server="holocron.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="movies", persistentvolume="pv-movies", nfs_server="holocron.example", nfs_volume="/volume1"}'
             value: 1
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="media", persistentvolumeclaim="tv", persistentvolume="pv-tv", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
     alert_rule_test:
       - {eval_time: 25m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
@@ -745,7 +745,7 @@ tests:
       - expr: persistentvolumeclaim:nfs_volume:info
         eval_time: 10m
         exp_samples:
-          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="c2", nfs_server="sith.example", nfs_volume="/volume1"}'
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="c2", persistentvolume="pv2", nfs_server="sith.example", nfs_volume="/volume1"}'
             value: 1
     alert_rule_test:
       - eval_time: 10m
@@ -756,8 +756,9 @@ tests:
               summary: "PVC app/c1 usage critical"
               description: "PVC app/c1 is 96.00% full."
 
-  # A well-formed mapping series that arrives through a scrape (it carries
-  # job and instance) doesn't mute the claim's per-PVC alert.
+  # A well-formed mapping series that carries job and instance labels
+  # doesn't mute the claim's per-PVC alert. (A scrape target can drop those
+  # labels; that residual is BOW-909.)
   - interval: 1m
     input_series:
       - series: 'kubelet_volume_stats_used_bytes{namespace="harbor", persistentvolumeclaim="reg", instance="n1"}'
@@ -775,3 +776,163 @@ tests:
             exp_annotations:
               summary: "PVC harbor/reg usage critical"
               description: "PVC harbor/reg is 96.00% full."
+
+  # kube-state-metrics stops reporting PVs while a claim moves to iSCSI: the
+  # carried NFS mapping is dropped because the claim now names another PV.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="cfg", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="cfg", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="cfg", volumename="pvc-cfg"}'
+        values: '1x11 stale'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="cfg", volumename="pvc-cfg-iscsi"}'
+        values: '_x12 1x28'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pvc-cfg", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s#pvc-cfg##"}'
+        values: '1x9 stale'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: NFSVolumeUsageCritical, exp_alerts: []}
+      - eval_time: 20m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: media, persistentvolumeclaim: cfg}
+            exp_annotations:
+              summary: "PVC media/cfg usage critical"
+              description: "PVC media/cfg is 96.00% full."
+
+  # A candidates series that carries job and instance labels can't map a
+  # non-NFS PV; kube-state-metrics losing its PV metrics raises
+  # KubeStateMetricsStorageMetricsMissing.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="harbor", persistentvolumeclaim="reg", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="harbor", persistentvolumeclaim="reg", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="harbor", persistentvolumeclaim="reg", volumename="pvc-reg"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pvc-reg", csi_driver="csi.san.synology.com", csi_volume_handle="0b5c3c1e"}'
+        values: '1x9 stale'
+      - series: 'persistentvolume:nfs_volume:candidates{persistentvolume="pvc-reg", nfs_server="holocron.example", nfs_volume="/volume1", job="kubernetes-pods", instance="10.0.0.9:8080"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: harbor, persistentvolumeclaim: reg}
+            exp_annotations:
+              summary: "PVC harbor/reg usage critical"
+              description: "PVC harbor/reg is 96.00% full."
+      - {eval_time: 20m, alertname: KubeStateMetricsStorageMetricsMissing, exp_alerts: []}
+      - eval_time: 26m
+        alertname: KubeStateMetricsStorageMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "kube-state-metrics isn't reporting PVs or PVCs"
+              description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been absent for 15 minutes, so the NFS volume mapping is frozen at its last result. Check the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag."
+
+  # A ReadWriteMany claim mounted on two nodes (one kubelet series each)
+  # gives one NFS alert with the higher value.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="arr", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="arr", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="arr", instance="n2"}'
+        values: '97x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="arr", instance="n2"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="arr", volumename="pv-arr"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-arr", nfs_server="sith.example", nfs_path="/volume1/arr"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NFSVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, nfs_server: sith.example, nfs_volume: /volume1}
+            exp_annotations:
+              summary: "NFS volume `sith.example:/volume1` usage critical"
+              description: "NFS volume `sith.example:/volume1` is 97.00% full."
+      - {eval_time: 10m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
+
+  # kube-state-metrics stops reporting claims but still reports PVs: the
+  # mapping is carried.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="media", persistentvolumeclaim="movies", instance="n1"}'
+        values: '100x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="media", persistentvolumeclaim="movies", volumename="pv-movies"}'
+        values: '1x10 stale'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-movies", nfs_server="sith.example", nfs_path="/volume1/movies"}'
+        values: '1x40'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: PersistentVolumeUsageCritical, exp_alerts: []}
+
+  # Guards that only matter for odd inputs: a mapping series with a bad
+  # nfs_volume, an nfs-csi PV with two series that differ in a preset
+  # nfs_server, a claim with two series that differ in a preset
+  # persistentvolume, and an NFS-shaped handle from another CSI driver.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="v", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="v", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="w", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="w", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="x", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="x", instance="n1"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="app", persistentvolumeclaim="y", instance="n1"}'
+        values: '96x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="app", persistentvolumeclaim="y", instance="n1"}'
+        values: '100x40'
+      - series: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="v", nfs_server="sith.example", nfs_volume="/volume1 <!channel>"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="app", persistentvolumeclaim="w", volumename="pv-w"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-w", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s#pv-w##", nfs_server="a"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-w", csi_driver="nfs.csi.k8s.io", storageclass="nfs-test", csi_volume_handle="sith.example#volume1/k8s#pv-w##", nfs_server="b"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="app", persistentvolumeclaim="x", volumename="pv-x", persistentvolume="a"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="app", persistentvolumeclaim="x", volumename="pv-x", persistentvolume="b"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-x", nfs_server="sith.example", nfs_path="/volume1/x"}'
+        values: '1x40'
+      - series: 'kube_persistentvolumeclaim_info{namespace="app", persistentvolumeclaim="y", volumename="pv-y"}'
+        values: '1x40'
+      - series: 'kube_persistentvolume_info{namespace="monitoring", persistentvolume="pv-y", csi_driver="smb.csi.k8s.io", storageclass="smb", csi_volume_handle="sith.example#volume1/y##"}'
+        values: '1x40'
+    promql_expr_test:
+      - expr: persistentvolumeclaim:nfs_volume:info{job="", instance=""}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="v", nfs_server="sith.example", nfs_volume="/volume1 <!channel>"}'
+            value: 1
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="w", persistentvolume="pv-w", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+          - labels: 'persistentvolumeclaim:nfs_volume:info{namespace="app", persistentvolumeclaim="x", persistentvolume="pv-x", nfs_server="sith.example", nfs_volume="/volume1"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PersistentVolumeUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: app, persistentvolumeclaim: v}
+            exp_annotations:
+              summary: "PVC app/v usage critical"
+              description: "PVC app/v is 96.00% full."
+          - exp_labels: {severity: critical, namespace: app, persistentvolumeclaim: y}
+            exp_annotations:
+              summary: "PVC app/y usage critical"
+              description: "PVC app/y is 96.00% full."
