@@ -6,7 +6,8 @@ metadata:
   annotations:
     # The NFS volume usage rules (apps/prometheus storage.rules) read PV and
     # PVC metrics only from the kubernetes-service-endpoints scrape this
-    # annotation enables, and match this Service name; change them together.
+    # annotation enables, and match this Service's name and namespace; change
+    # them together.
     prometheus.io/scrape: "true"
     prometheus.io/port: "8080"
     prometheus.io/path: "/metrics"

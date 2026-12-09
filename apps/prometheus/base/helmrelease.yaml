@@ -245,20 +245,13 @@ spec:
                         "nfs_server", "$1", "csi_volume_handle", "([^#]+)#.*"),
                       "nfs_volume", "/$1", "csi_volume_handle", "[^#]+#/?(volume[0-9]+).*")
                   )
-              # Set each evaluation while kube-state-metrics reports both PVCs
-              # and PVs; bounds how long the mapping below is carried.
-              - record: kube_state_metrics:storage_info_seen:timestamp
-                expr: >-
-                  vector(time())
-                  and on () count(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
-                  and on () count(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})
               # Joins bound claims to their PV's volume. A PV with more than
               # one candidate (two kube-state-metrics pods disagreeing, or a
               # series from elsewhere) isn't mapped, so its claims keep their
               # per-PVC alerts. While kube-state-metrics reports no claims or
               # no PVs (a failed scrape, a restart or an outage) the rule
-              # repeats its previous result, for at most an hour after it last
-              # reported both, minus each row that whichever side is still
+              # repeats its previous result, until either side has been
+              # missing for an hour, minus each row that whichever side is still
               # reported contradicts: its claim missing or shown bound to a
               # different PV or to none, or its PV missing or shown with a
               # different (or no) NFS volume. Changes on the missing side
@@ -297,7 +290,8 @@ spec:
                   (
                     (
                       persistentvolumeclaim:nfs_volume:info{job="", instance=""}
-                      and on () count_over_time(kube_state_metrics:storage_info_seen:timestamp{job="", instance=""}[1h])
+                      and on () count(present_over_time(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}[1h]))
+                      and on () count(present_over_time(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1h]))
                     )
                     unless on (namespace, persistentvolumeclaim, persistentvolume, nfs_server, nfs_volume)
                     (
@@ -321,7 +315,7 @@ spec:
                     )
                   )
               - alert: KubeStateMetricsStorageMetricsMissing
-                expr: absent(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
+                expr: max without (namespace) (absent(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})) or absent(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
                 for: 15m
                 labels:
                   severity: warning
@@ -329,13 +323,13 @@ spec:
                   summary: "kube-state-metrics isn't reporting PVs or PVCs"
                   description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for 15 minutes. The NFS volume mapping is carried for up to an hour, so per-PVC alerts for mapped NFS claims stay muted and NFS volume alerts may name a stale volume. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
               - alert: KubeStateMetricsStorageMetricsMissing
-                expr: absent(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
+                expr: max without (namespace) (absent(kube_persistentvolume_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})) or absent(kube_persistentvolumeclaim_info{job="kubernetes-service-endpoints", service="kube-state-metrics"})
                 for: 1h
                 labels:
                   severity: critical
                 annotations:
                   summary: "kube-state-metrics hasn't reported PVs or PVCs for an hour"
-                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping has expired, so NFS claims are back on per-PVC alerts. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
+                  description: "kube_persistentvolume_info or kube_persistentvolumeclaim_info has been missing from the kubernetes-service-endpoints scrape of kube-state-metrics for an hour. The NFS volume mapping has expired, so NFS claims are back on per-PVC alerts: NFS volume alerts resolved when it expired even if a volume is still full, and the per-PVC alerts take 5 to 10 minutes to fire after that. Check up{job=\"kubernetes-service-endpoints\",service=\"kube-state-metrics\"} and the prometheus.io/scrape annotation on the kube-state-metrics Service, then the kube-state-metrics pod, its RBAC on persistentvolumes and persistentvolumeclaims, and its --resources flag. Other kube-state-metrics alerts may still work from Alloy's copy."
               # The mapping is on the many side, so a claim briefly mapped to
               # two volumes counts toward both instead of failing the
               # expression. The consumers re-check the recorded labels and
