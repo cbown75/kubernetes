@@ -1,0 +1,181 @@
+# promtool unit tests for the BOW-916 alerts: KubeNodeNotReady,
+# NodeNfsRetransmits and NodeNetworkStorageStall (infrastructure.rules), and
+# database.rules (../base/helmrelease.yaml). Run with rules-test.sh.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+
+tests:
+  # A primary that stops being Ready pages after 2 minutes, and the phase
+  # changing meanwhile doesn't restart the clock.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{namespace="databases", name="immich-postgres", current_primary="immich-postgres-2", phase="Cluster in healthy state"}'
+        values: '1x10 stale'
+      - series: 'kube_cnpg_cluster_info{namespace="databases", name="immich-postgres", current_primary="immich-postgres-2", phase="Failing over"}'
+        values: '_x11 1x30'
+      - series: 'kube_pod_status_ready{namespace="databases", pod="immich-postgres-2", condition="true"}'
+        values: '1x10 0x30'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: CNPGPrimaryNotReady, exp_alerts: []}
+      - {eval_time: 12m, alertname: CNPGPrimaryNotReady, exp_alerts: []}
+      - eval_time: 14m
+        alertname: CNPGPrimaryNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: databases, name: immich-postgres, pod: immich-postgres-2}
+            exp_annotations:
+              summary: "CNPG cluster databases/immich-postgres has no ready primary"
+              description: "Primary immich-postgres-2 of databases/immich-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check the Cluster phase, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+
+  # A ready primary stays quiet, and so does a failover that promotes a
+  # ready replica within the 2 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{namespace="databases", name="immich-postgres", current_primary="immich-postgres-2", phase="Cluster in healthy state"}'
+        values: '1x10 stale'
+      - series: 'kube_cnpg_cluster_info{namespace="databases", name="immich-postgres", current_primary="immich-postgres-1", phase="Cluster in healthy state"}'
+        values: '_x11 1x30'
+      - series: 'kube_pod_status_ready{namespace="databases", pod="immich-postgres-2", condition="true"}'
+        values: '1x10 0x30'
+      - series: 'kube_pod_status_ready{namespace="databases", pod="immich-postgres-1", condition="true"}'
+        values: '1x40'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: CNPGPrimaryNotReady, exp_alerts: []}
+      - {eval_time: 20m, alertname: CNPGPrimaryNotReady, exp_alerts: []}
+
+  # A primary whose pod is gone counts as not ready, and so does a Cluster
+  # with no current primary in its status.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{namespace="databases", name="infra-postgres", current_primary="infra-postgres-1", phase="Failing over"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_info{namespace="databases", name="apps-postgres", current_primary="", phase="Setting up primary"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CNPGPrimaryNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: databases, name: infra-postgres, pod: infra-postgres-1}
+            exp_annotations:
+              summary: "CNPG cluster databases/infra-postgres has no ready primary"
+              description: "Primary infra-postgres-1 of databases/infra-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check the Cluster phase, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+          - exp_labels: {severity: critical, namespace: databases, name: apps-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/apps-postgres has no ready primary"
+              description: "Primary  of databases/apps-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check the Cluster phase, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+
+  # Missing instances warn after 15 minutes; a full set stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_instances{namespace="databases", name="immich-postgres"}'
+        values: '2x40'
+      - series: 'kube_cnpg_cluster_ready_instances{namespace="databases", name="immich-postgres"}'
+        values: '2x5 1x35'
+      - series: 'kube_cnpg_cluster_instances{namespace="databases", name="apps-postgres"}'
+        values: '2x40'
+      - series: 'kube_cnpg_cluster_ready_instances{namespace="databases", name="apps-postgres"}'
+        values: '2x40'
+    alert_rule_test:
+      - {eval_time: 19m, alertname: CNPGClusterDegraded, exp_alerts: []}
+      - eval_time: 21m
+        alertname: CNPGClusterDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, name: immich-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/immich-postgres is missing instances"
+              description: "databases/immich-postgres has 1 fewer ready instances than its spec asks for, so it has less redundancy than intended."
+
+  # No CNPG metrics at all for 30 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1x40'
+    alert_rule_test:
+      - {eval_time: 29m, alertname: CNPGMetricsMissing, exp_alerts: []}
+      - eval_time: 31m
+        alertname: CNPGMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "CNPG cluster metrics are missing"
+              description: "kube_cnpg_cluster_info is absent, so CNPGPrimaryNotReady and CNPGClusterDegraded can't fire. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, or kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io."
+
+  # A kubelet that stops reporting Ready pages after 2 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{node="talos-worker-endor", condition="Ready", status="true"}'
+        values: '1x5 0x10'
+      - series: 'kube_node_status_condition{node="talos-worker-genosis", condition="Ready", status="true"}'
+        values: '1x15'
+    alert_rule_test:
+      - {eval_time: 6m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 8m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor, condition: Ready, status: "true"}
+            exp_annotations:
+              summary: "Node talos-worker-endor is NotReady"
+              description: "The kubelet on talos-worker-endor has not reported Ready for 2 minutes. Its pods can't be restarted or replaced until it recovers or is drained."
+
+  # Any NFS retransmit warns for 10 minutes; a flat counter stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'node_nfs_rpc_retransmissions_total{node="talos-worker-endor", instance="10.10.7.16:9100"}'
+        values: '0x10 31x30'
+      - series: 'node_nfs_rpc_retransmissions_total{node="talos-worker-ziost", instance="10.10.7.19:9100"}'
+        values: '62x40'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: NodeNfsRetransmits, exp_alerts: []}
+      - eval_time: 12m
+        alertname: NodeNfsRetransmits
+        exp_alerts:
+          - exp_labels: {severity: warning, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS requests timed out on talos-worker-endor"
+              description: "talos-worker-endor resent 31 NFS requests in 10 minutes after getting no answer for 60 seconds. Check NodeNetworkStorageStall and the CNPG alerts for pods on that node."
+      - {eval_time: 25m, alertname: NodeNfsRetransmits, exp_alerts: []}
+
+  # A stalled NFS connection: iowait and blocked processes rise while the
+  # local disk is idle and NFS traffic stops.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x10 0+30x20'
+      - series: 'node_procs_blocked{node="talos-worker-endor"}'
+        values: '0x10 6x20'
+      - series: 'node_nfs_rpcs_total{node="talos-worker-endor"}'
+        values: '0+180x10 1800x20'
+      - series: 'node_disk_io_time_seconds_total{node="talos-worker-endor", device="nvme0n1"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+      - eval_time: 16m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has had high iowait and blocked processes for 2 minutes with idle local disks and almost no NFS traffic: its NFS connection to holocron is likely wedged. Pods using NFS on it are frozen and can't be killed; a Postgres primary there blocks CNPG failover. Rebooting the node clears it."
+
+  # Heavy NFS I/O raises iowait and blocked processes too, but NFS requests
+  # keep flowing: no alert. Neither for a busy local disk.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{node="talos-worker-ziost", cpu="0", mode="iowait"}'
+        values: '0+30x30'
+      - series: 'node_procs_blocked{node="talos-worker-ziost"}'
+        values: '6x30'
+      - series: 'node_nfs_rpcs_total{node="talos-worker-ziost"}'
+        values: '0+20000x30'
+      - series: 'node_disk_io_time_seconds_total{node="talos-worker-ziost", device="nvme0n1"}'
+        values: '0+1x30'
+      - series: 'node_cpu_seconds_total{node="talos-worker-genosis", cpu="0", mode="iowait"}'
+        values: '0+30x30'
+      - series: 'node_procs_blocked{node="talos-worker-genosis"}'
+        values: '6x30'
+      - series: 'node_nfs_rpcs_total{node="talos-worker-genosis"}'
+        values: '100x30'
+      - series: 'node_disk_io_time_seconds_total{node="talos-worker-genosis", device="sda"}'
+        values: '0+55x30'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: NodeNetworkStorageStall, exp_alerts: []}

@@ -164,6 +164,45 @@ spec:
                 annotations:
                   summary: "Disk space critical on {{ $labels.instance }}"
                   description: "Disk usage is above 95% on {{ $labels.instance }} mount {{ $labels.mountpoint }}"
+              # The kubelet stopped reporting Ready. NodeDown watches
+              # node-exporter, which can keep answering while the kubelet is
+              # wedged, and the other way round.
+              - alert: KubeNodeNotReady
+                expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+                for: 2m
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "Node {{ $labels.node }} is NotReady"
+                  description: "The kubelet on {{ $labels.node }} has not reported Ready for 2 minutes. Its pods can't be restarted or replaced until it recovers or is drained."
+              # The NFS client resent a request: the server didn't answer
+              # within timeo (60s on the holocron mounts), so the node's NFS
+              # users were already blocked for at least a minute (BOW-915).
+              - alert: NodeNfsRetransmits
+                expr: sum by (node) (increase(node_nfs_rpc_retransmissions_total[10m])) > 0
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "NFS requests timed out on {{ $labels.node }}"
+                  description: '{{ $labels.node }} resent {{ printf "%.0f" $value }} NFS requests in 10 minutes after getting no answer for 60 seconds. Check NodeNetworkStorageStall and the CNPG alerts for pods on that node.'
+              # Processes on the node are stuck on NFS: iowait and blocked
+              # tasks are high while the node's own disks are idle and it
+              # sends almost no NFS requests. On 2026-12-10 a wedged NFS
+              # connection froze endor's Postgres primaries this way, and
+              # CNPG couldn't fail over (BOW-915). The NFS request rate tells
+              # a stall from heavy NFS I/O, which also raises iowait.
+              - alert: NodeNetworkStorageStall
+                expr: >-
+                  (avg by (node) (rate(node_cpu_seconds_total{mode="iowait"}[2m])) > 0.1)
+                  and on (node) (max by (node) (node_procs_blocked) > 2)
+                  and on (node) (sum by (node) (rate(node_nfs_rpcs_total[2m])) < 1)
+                  and on (node) (max by (node) (rate(node_disk_io_time_seconds_total[2m])) < 0.3)
+                for: 2m
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "NFS is stalled on {{ $labels.node }}"
+                  description: "{{ $labels.node }} has had high iowait and blocked processes for 2 minutes with idle local disks and almost no NFS traffic: its NFS connection to holocron is likely wedged. Pods using NFS on it are frozen and can't be killed; a Postgres primary there blocks CNPG failover. Rebooting the node clears it."
           - name: kubernetes.rules
             rules:
               # Pod crash looping
@@ -516,6 +555,41 @@ spec:
                 annotations:
                   summary: "Flux {{ $labels.customresource_kind }} metrics are missing"
                   description: "gotk_resource_info is absent for {{ $labels.customresource_kind }}, so the Flux alerts no longer cover it. Likely causes in order: the CRD version pinned in flux-resource-config.yaml is no longer served after a Flux upgrade; a second kind in the same group/version was added sharing the gotk_resource_info family name, which makes kube-state-metrics silently register only one of them; kube-state-metrics RBAC. Confirm with: curl kube-state-metrics.monitoring.svc:8080/metrics | grep gotk_resource_info"
+          - name: database.rules
+            rules:
+              # The pod CNPG treats as primary is missing or not Ready, so
+              # the cluster's -rw Service has no endpoint and its apps are
+              # down. CNPG normally promotes a replica within seconds; this
+              # fires when it can't, for example while a primary frozen on
+              # NFS keeps streaming WAL to the replica (BOW-915). Built on
+              # kube-state-metrics (kube_cnpg_* from the CNPG Cluster
+              # status), so it works when the instance itself can't report.
+              - alert: CNPGPrimaryNotReady
+                expr: >-
+                  max by (namespace, name, pod) (label_replace(kube_cnpg_cluster_info, "pod", "$1", "current_primary", "(.+)"))
+                  unless on (namespace, pod) (kube_pod_status_ready{condition="true"} == 1)
+                for: 2m
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} has no ready primary"
+                  description: "Primary {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.name }} has not been Ready for 2 minutes, so its apps can't reach the database. Check the Cluster phase, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+              - alert: CNPGClusterDegraded
+                expr: max by (namespace, name) (kube_cnpg_cluster_instances - kube_cnpg_cluster_ready_instances) > 0
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} is missing instances"
+                  description: "{{ $labels.namespace }}/{{ $labels.name }} has {{ $value }} fewer ready instances than its spec asks for, so it has less redundancy than intended."
+              - alert: CNPGMetricsMissing
+                expr: absent(kube_cnpg_cluster_info)
+                for: 30m
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "CNPG cluster metrics are missing"
+                  description: "kube_cnpg_cluster_info is absent, so CNPGPrimaryNotReady and CNPGClusterDegraded can't fire. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, or kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io."
           - name: certmanager.rules
             rules:
               # Certificate stuck renewing — scheduled renewal overdue >7d (silent until expiry)

@@ -53,3 +53,37 @@ spec:
             namespace: [metadata, namespace]
             ready: [status, conditions, "[type=Ready]", status]
             suspended: [spec, suspend]
+
+    # CNPG Clusters (BOW-916). Read from the API, so these keep reporting when
+    # an instance is frozen and can't export anything itself. Names are
+    # distinct per family: two kinds sharing one family name make
+    # kube-state-metrics silently register only one of them.
+    - groupVersionKind:
+        group: postgresql.cnpg.io
+        version: v1
+        kind: Cluster
+      metricNamePrefix: kube_cnpg
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: "cluster_info"
+          help: "CNPG Cluster phase and the instance CNPG treats as primary."
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                phase: [status, phase]
+                current_primary: [status, currentPrimary]
+        - name: "cluster_instances"
+          help: "Instances requested in the CNPG Cluster spec."
+          each:
+            type: Gauge
+            gauge:
+              path: [spec, instances]
+        - name: "cluster_ready_instances"
+          help: "Ready instances reported in the CNPG Cluster status."
+          each:
+            type: Gauge
+            gauge:
+              path: [status, readyInstances]
