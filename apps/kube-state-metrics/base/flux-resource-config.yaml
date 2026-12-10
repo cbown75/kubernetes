@@ -78,6 +78,17 @@ spec:
                 current_primary: [status, currentPrimary]
                 target_primary: [status, targetPrimary]
                 hibernation: [metadata, annotations, "cnpg.io/hibernation"]
+        # A StateSet listing only the healthy phase: one bounded series per
+        # Cluster, 1 when healthy and 0 for any other phase, so instances
+        # writing odd status.phase values can't create new series.
+        - name: "cluster_phase"
+          help: "1 when the CNPG Cluster is in a healthy phase, 0 otherwise."
+          each:
+            type: StateSet
+            stateSet:
+              labelName: phase
+              path: [status, phase]
+              list: ["Cluster in healthy state"]
         - name: "cluster_instances"
           help: "Instances requested in the CNPG Cluster spec."
           each:

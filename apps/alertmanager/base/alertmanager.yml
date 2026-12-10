@@ -38,7 +38,9 @@ route:
     - matchers:
         - alertname=~".*Node.*|.*Disk.*|.*Memory.*|.*CPU.*"
       receiver: "infrastructure"
-      group_by: ["alertname", "instance"]
+      # node: alerts aggregated by node (KubeNodeNotReady, NodeNfs*,
+      # NodeNetworkStorageStall) carry no instance label.
+      group_by: ["alertname", "instance", "node"]
     # Application alerts
     - matchers:
         - alertname=~".*Pod.*|.*Container.*|.*Service.*|.*Deployment.*|.*StatefulSet.*"
@@ -121,3 +123,10 @@ inhibit_rules:
     target_matchers:
       - alertname="NFSVolumeUsageHigh"
     equal: ["nfs_server", "nfs_volume"]
+  # With kube-state-metrics down, the metrics-missing alerts built on it
+  # all fire too; page once, for the cause.
+  - source_matchers:
+      - alertname="KubeStateMetricsDown"
+    target_matchers:
+      - alertname=~"CNPGMetricsMissing|KubeStateMetricsStorageMetricsMissing|FluxMetricsMissing"
+    equal: []
