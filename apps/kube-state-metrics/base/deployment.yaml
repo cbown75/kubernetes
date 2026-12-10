@@ -46,9 +46,9 @@ spec:
             - --port=8080
             - --telemetry-port=8081
             - --custom-resource-state-config-file=/etc/ksm/flux-resource-config.yaml
-            # CNPG's role labels, written by the operator: CNPGPrimaryNotReady
-            # finds the primary by them (BOW-916).
-            - --metric-labels-allowlist=pods=[cnpg.io/cluster,cnpg.io/instanceRole]
+            # CNPG's pod labels, written by the operator: the CNPG alerts
+            # find the primary and the instance pods by them (BOW-916).
+            - --metric-labels-allowlist=pods=[cnpg.io/cluster,cnpg.io/instanceRole,cnpg.io/podRole]
           env:
             - name: GOMEMLIMIT
               value: "400MiB"

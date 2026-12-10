@@ -130,8 +130,8 @@ inhibit_rules:
     equal: ["nfs_server", "nfs_volume"]
   # With kube-state-metrics down, the metrics-missing alerts built on it
   # all fire too; page once, for the cause.
-  # severity="critical" so a source alert must page #home-critical: a
-  # forged one can't mute these quietly.
+  # severity="critical" so only the Prometheus rule's alert (which pages
+  # #home-critical) inhibits. A silenced source still inhibits.
   - source_matchers:
       - alertname="KubeStateMetricsDown"
       - severity="critical"
