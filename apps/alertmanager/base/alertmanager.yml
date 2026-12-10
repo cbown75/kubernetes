@@ -12,11 +12,16 @@ route:
     # `continue: true` on purpose so each alert ALSO falls through to the domain routes
     # (infrastructure/application) — every alert reaches both its severity channel and
     # its domain channel. Dropping `continue` would silence domain routing for any
-    # severity-labelled alert (which is all of them).
+    # severity-labelled alert (which is all of them). Alerts matching no
+    # domain route (the CNPG and kube-state-metrics alerts) reach only
+    # their severity channel.
     # Critical alerts - immediate notification
     - matchers:
         - severity="critical"
       receiver: "critical"
+      # Per node and per database cluster, so a second node or cluster
+      # pages on its own instead of waiting for group_interval.
+      group_by: ["alertname", "service", "node", "namespace", "name"]
       group_wait: 10s
       repeat_interval: 1h
       continue: true
@@ -125,8 +130,11 @@ inhibit_rules:
     equal: ["nfs_server", "nfs_volume"]
   # With kube-state-metrics down, the metrics-missing alerts built on it
   # all fire too; page once, for the cause.
+  # severity="critical" so a source alert must page #home-critical: a
+  # forged one can't mute these quietly.
   - source_matchers:
       - alertname="KubeStateMetricsDown"
+      - severity="critical"
     target_matchers:
       - alertname=~"CNPGMetricsMissing|KubeStateMetricsStorageMetricsMissing|FluxMetricsMissing"
     equal: []
