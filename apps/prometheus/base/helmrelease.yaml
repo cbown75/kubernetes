@@ -166,43 +166,59 @@ spec:
                   description: "Disk usage is above 95% on {{ $labels.instance }} mount {{ $labels.mountpoint }}"
               # The kubelet stopped reporting Ready. NodeDown watches
               # node-exporter, which can keep answering while the kubelet is
-              # wedged, and the other way round.
+              # wedged, and the other way round. Cordoned nodes are skipped:
+              # cordon a node before a planned reboot or upgrade.
               - alert: KubeNodeNotReady
-                expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+                expr: >-
+                  max by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="Ready", status="true"}) == 0
+                  unless on (node) max by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics"}) == 1
                 for: 2m
                 labels:
                   severity: critical
                 annotations:
                   summary: "Node {{ $labels.node }} is NotReady"
-                  description: "The kubelet on {{ $labels.node }} has not reported Ready for 2 minutes. Its pods can't be restarted or replaced until it recovers or is drained."
-              # The NFS client resent a request: the server didn't answer
-              # within timeo (60s on the holocron mounts), so the node's NFS
-              # users were already blocked for at least a minute (BOW-915).
+                  description: "The kubelet on {{ $labels.node }} has not reported Ready for 2 minutes and the node isn't cordoned. Its pods can't be restarted or replaced until it recovers or is drained."
+              # NFS requests went unanswered past the mount timeout and the
+              # client resent them. The counter jumps by one per outstanding
+              # request when the client reconnects, often minutes into a
+              # hang, so this confirms a stall rather than warning early
+              # (NodeNetworkStorageStall and the CNPG alerts do that). It also
+              # shows shorter NAS hiccups that never become a stall (BOW-915).
               - alert: NodeNfsRetransmits
-                expr: sum by (node) (increase(node_nfs_rpc_retransmissions_total[10m])) > 0
+                expr: sum by (node) (increase(node_nfs_rpc_retransmissions_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[10m])) > 0
                 labels:
                   severity: warning
                 annotations:
                   summary: "NFS requests timed out on {{ $labels.node }}"
-                  description: '{{ $labels.node }} resent {{ printf "%.0f" $value }} NFS requests in 10 minutes after getting no answer for 60 seconds. Check NodeNetworkStorageStall and the CNPG alerts for pods on that node.'
-              # Processes on the node are stuck on NFS: iowait and blocked
-              # tasks are high while the node's own disks are idle and it
-              # sends almost no NFS requests. On 2026-12-10 a wedged NFS
+                  description: '{{ $labels.node }} resent about {{ printf "%.0f" $value }} NFS requests in the last 10 minutes after they went unanswered past the mount timeout. Check NodeNetworkStorageStall, and the NAS logs for that time.'
+              # Processes on the node are stuck on network storage: iowait and
+              # blocked tasks are high while the node's own disks are idle,
+              # and its NFS request rate has dropped below a fifth of its
+              # level over the half hour before. On 2026-12-10 a wedged NFS
               # connection froze endor's Postgres primaries this way, and
-              # CNPG couldn't fail over (BOW-915). The NFS request rate tells
-              # a stall from heavy NFS I/O, which also raises iowait.
+              # CNPG couldn't fail over (BOW-915). Comparing with the node's
+              # own baseline, not a fixed rate, tells a stall from heavy NFS
+              # I/O, still works on nodes that also mount a second NFS
+              # server, and skips nodes that don't use NFS. A reconnect in
+              # the middle of a stall briefly lifts the request rate;
+              # keep_firing_for holds the alert across it.
               - alert: NodeNetworkStorageStall
                 expr: >-
-                  (avg by (node) (rate(node_cpu_seconds_total{mode="iowait"}[2m])) > 0.1)
-                  and on (node) (max by (node) (node_procs_blocked) > 2)
-                  and on (node) (sum by (node) (rate(node_nfs_rpcs_total[2m])) < 1)
-                  and on (node) (max by (node) (rate(node_disk_io_time_seconds_total[2m])) < 0.3)
+                  (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) > 0.1)
+                  and on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}) > 2)
+                  and on (node) (max by (node) (rate(node_disk_io_time_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) < 0.3)
+                  and on (node) (
+                    sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m]))
+                    < 0.2 * sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[30m] offset 5m))
+                  )
+                  and on (node) (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[30m] offset 5m)) > 1)
                 for: 2m
+                keep_firing_for: 10m
                 labels:
                   severity: critical
                 annotations:
                   summary: "NFS is stalled on {{ $labels.node }}"
-                  description: "{{ $labels.node }} has had high iowait and blocked processes for 2 minutes with idle local disks and almost no NFS traffic: its NFS connection to holocron is likely wedged. Pods using NFS on it are frozen and can't be killed; a Postgres primary there blocks CNPG failover. Rebooting the node clears it."
+                  description: "{{ $labels.node }} has had high iowait and blocked processes for 2 minutes, with idle local disks and its NFS traffic below a fifth of its recent level: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Rebooting the node clears it."
           - name: kubernetes.rules
             rules:
               # Pod crash looping
@@ -562,34 +578,76 @@ spec:
               # down. CNPG normally promotes a replica within seconds; this
               # fires when it can't, for example while a primary frozen on
               # NFS keeps streaming WAL to the replica (BOW-915). Built on
-              # kube-state-metrics (kube_cnpg_* from the CNPG Cluster
-              # status), so it works when the instance itself can't report.
+              # kube-state-metrics (kube_cnpg_* from the Cluster status), so
+              # it works when the instance itself can't report. The
+              # instances can write status.currentPrimary, so only a valid
+              # pod name is used, and only to match a pod; anything else
+              # counts as no primary, and it never reaches the alert text.
+              # It also fires while a new or restored cluster is still
+              # setting up its primary. Hibernated clusters are skipped.
               - alert: CNPGPrimaryNotReady
                 expr: >-
-                  max by (namespace, name, pod) (label_replace(kube_cnpg_cluster_info, "pod", "$1", "current_primary", "(.+)"))
-                  unless on (namespace, pod) (kube_pod_status_ready{condition="true"} == 1)
+                  max by (namespace, name) (
+                    label_replace(kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation!="on"}, "pod", "$1", "current_primary", "([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)")
+                    unless on (namespace, pod) (kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="true"} == 1)
+                  )
                 for: 2m
                 labels:
                   severity: critical
                 annotations:
                   summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} has no ready primary"
-                  description: "Primary {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.name }} has not been Ready for 2 minutes, so its apps can't reach the database. Check the Cluster phase, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+                  description: "The primary of {{ $labels.namespace }}/{{ $labels.name }} has not been Ready for 2 minutes, so its apps can't reach the database. Check kubectl -n {{ $labels.namespace }} get cluster {{ $labels.name }}, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+              # CNPG has picked a new primary (targetPrimary) that hasn't
+              # taken over (currentPrimary). A switchover or failover
+              # normally completes within seconds; on 2026-12-10 one waited
+              # 7 minutes for a frozen primary's WAL stream to drop (BOW-915).
+              - alert: CNPGPrimaryChangeStuck
+                expr: >-
+                  max by (namespace, name) (
+                    label_replace(kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}, "primary", "$1", "current_primary", "(.*)")
+                    unless on (namespace, name, primary)
+                    label_replace(kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}, "primary", "$1", "target_primary", "(.*)")
+                  )
+                for: 5m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} is stuck changing primary"
+                  description: "{{ $labels.namespace }}/{{ $labels.name }} has had a switchover or failover in progress for 5 minutes. Check the CNPG operator log and the old primary's node."
+              # Fewer ready instances than the spec asks for. 5m rides out
+              # the restart of one instance in a rolling update; a stalled,
+              # Pending or missing instance fires. A missing ready count
+              # counts as 0.
               - alert: CNPGClusterDegraded
-                expr: max by (namespace, name) (kube_cnpg_cluster_instances - kube_cnpg_cluster_ready_instances) > 0
-                for: 15m
+                expr: >-
+                  (
+                    max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"})
+                    - (max by (namespace, name) (kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) * 0)
+                  ) > 0
+                for: 5m
                 labels:
                   severity: warning
                 annotations:
                   summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} is missing instances"
-                  description: "{{ $labels.namespace }}/{{ $labels.name }} has {{ $value }} fewer ready instances than its spec asks for, so it has less redundancy than intended."
+                  description: "{{ $labels.namespace }}/{{ $labels.name }} has had {{ $value }} fewer ready instances than its spec asks for, for 5 minutes, so it has less redundancy than intended."
               - alert: CNPGMetricsMissing
-                expr: absent(kube_cnpg_cluster_info)
-                for: 30m
+                expr: absent(kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"})
+                for: 10m
                 labels:
                   severity: critical
                 annotations:
                   summary: "CNPG cluster metrics are missing"
-                  description: "kube_cnpg_cluster_info is absent, so CNPGPrimaryNotReady and CNPGClusterDegraded can't fire. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, or kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io."
+                  description: "A kube_cnpg_cluster_* family is absent, so the CNPG alerts can't fire. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, or kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io."
+              # Every kube-state-metrics alert, including the CNPG and
+              # KubeNodeNotReady alerts, goes quiet when it isn't scraped.
+              - alert: KubeStateMetricsDown
+                expr: absent(up{job="kubernetes-service-endpoints", service="kube-state-metrics"} == 1)
+                for: 5m
+                labels:
+                  severity: critical
+                annotations:
+                  summary: "kube-state-metrics is down or not being scraped"
+                  description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady and the storage alerts built on it can't fire."
           - name: certmanager.rules
             rules:
               # Certificate stuck renewing — scheduled renewal overdue >7d (silent until expiry)

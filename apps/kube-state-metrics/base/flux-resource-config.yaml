@@ -67,14 +67,17 @@ spec:
         name: [metadata, name]
         namespace: [metadata, namespace]
       metrics:
+        # No phase label: it isn't used by any rule and every value change
+        # starts a new series.
         - name: "cluster_info"
-          help: "CNPG Cluster phase and the instance CNPG treats as primary."
+          help: "The instance CNPG treats as primary, the one it is promoting, and whether the Cluster is hibernated."
           each:
             type: Info
             info:
               labelsFromPath:
-                phase: [status, phase]
                 current_primary: [status, currentPrimary]
+                target_primary: [status, targetPrimary]
+                hibernation: [metadata, annotations, "cnpg.io/hibernation"]
         - name: "cluster_instances"
           help: "Instances requested in the CNPG Cluster spec."
           each:
@@ -87,3 +90,6 @@ spec:
             type: Gauge
             gauge:
               path: [status, readyInstances]
+              # CNPG omits readyInstances when it is 0; without this the
+              # series would vanish exactly when no instance is ready.
+              nilIsZero: true
