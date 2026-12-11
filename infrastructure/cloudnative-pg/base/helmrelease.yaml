@@ -37,3 +37,20 @@ spec:
     monitoring:
       # per-Cluster PodMonitors come in later phases
       podMonitorEnabled: false
+    config:
+      data:
+        # Operator upgrades and the databases' primaryUpdateMethod
+        # switchover (BOW-923; as of CNPG 1.30, recheck on upgrades):
+        # - In-place updates swap the instance manager inside the running
+        #   pods when only its binary changes, instead of rolling every
+        #   instance and switching over every cluster. They update every
+        #   pod of every cluster in one pass, with no canary, and the pod
+        #   spec keeps showing the old operator image afterwards.
+        # - A release that changes the pod spec CNPG generates still rolls
+        #   every cluster, each ending in a switchover, with no spacing
+        #   between clusters. CLUSTERS_ROLLOUT_DELAY is left at 0: it is a
+        #   timer, not a health gate, and one cluster stuck before its
+        #   switchover would hold its single slot and block every other
+        #   cluster's rollouts. Renovate holds chart bumps for approval
+        #   instead (BOW-917 has the checks).
+        ENABLE_INSTANCE_MANAGER_INPLACE_UPDATES: "true"

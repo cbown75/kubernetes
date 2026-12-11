@@ -67,6 +67,13 @@
     {
       "matchPackageNames": ["ghcr.io/immich-app/immich-machine-learning"],
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-cuda$"
+    },
+    {
+      "description": "A cloudnative-pg operator release can update or roll every CNPG cluster at once; hold it for approval (BOW-923)",
+      "matchDatasources": ["helm"],
+      "matchPackageNames": ["cloudnative-pg"],
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": ["Read the release notes first. A release that only changes the instance manager updates every pod of every database cluster in place at once, with no canary. A release that changes the pod spec rolls every cluster, each with a primary switchover. Follow the BOW-917 checklist before approving and merging."]
     }
   ]
 }

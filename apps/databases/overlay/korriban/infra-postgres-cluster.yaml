@@ -4,10 +4,56 @@ metadata:
   name: infra-postgres
   namespace: databases
 spec:
-  instances: 2
+  # Three instances on three different nodes. Losing a replica's node
+  # leaves a primary and a streaming replica; losing the primary's node
+  # needs a failover, which can still stall on NFS (BOW-915/918). All
+  # instances store their data on the same NFS share, so this adds no
+  # storage redundancy.
+  instances: 3
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
   # Stock CNPG image — Harbor's registry DB needs no extensions. Matches apps-postgres.
   imageName: ghcr.io/cloudnative-pg/postgresql:16.14
   primaryUpdateStrategy: unsupervised
+  # Switchover and PDB behaviour for every Cluster in this overlay (as of
+  # CNPG 1.30; recheck on operator upgrades):
+  # - An update promotes a streaming replica before the primary restarts,
+  #   instead of deleting the primary in place: in-place restart blocks
+  #   any failover until the pod is back (BOW-917).
+  # - CNPG first runs a CHECKPOINT on the old primary, with no timeout,
+  #   then a fast stop cuts client sessions. Connections to -rw fail from
+  #   then until the replica is promoted and relabelled, normally seconds.
+  #   On a frozen NFS share the switchover can hang with no limit
+  #   (BOW-915/918).
+  # - With asynchronous replication, commits the replica hasn't received
+  #   are lost if the fast stop outlasts switchoverDelay (CNPG then stops
+  #   the old primary immediately), if the old primary misses CNPG's 3s
+  #   pg_isready check when the switchover starts (immediate stop), or if
+  #   the replica's WAL stream drops (5s timeout) during a slow CHECKPOINT
+  #   or stop. Only synchronous replication in which every standby must
+  #   confirm (number = instances - 1, dataDurability required) closes
+  #   this; writes then stop whenever one replica is down, and preferred
+  #   drops any standby that isn't ready (a lagging but ready one still
+  #   holds up commits) and reopens the gap (BOW-850).
+  # - switchoverDelay is pinned at 3600s, CNPG's default: we accept a
+  #   longer outage rather than lose commits. If the old primary's pod is
+  #   deleted, the kubelet SIGKILLs it at most 1800s (stopDelay) later,
+  #   with the same loss risk as an immediate stop.
+  # - CNPG rejects an update that changes imageName and
+  #   postgresql.parameters together, which would fail the whole Flux apps
+  #   Kustomization: change them in separate commits.
+  # - The primary PDB (minAvailable 1) never allows evicting the primary.
+  #   On a cordon CNPG switches over first, once every instance is ready,
+  #   every other instance is on another node, and a ready, streaming
+  #   replica is on a schedulable node; otherwise the drain blocks
+  #   (BOW-922). If an instance has failed, CNPG skips the first two
+  #   checks. From 3 instances CNPG adds a replica PDB (minAvailable
+  #   instances - 2), so a drain takes one replica at a time.
+  primaryUpdateMethod: switchover
+  switchoverDelay: 3600
+  enablePDB: true
 
   # CNPG manages the postgres superuser password in secret infra-postgres-superuser,
   # consumed by the backup CronJob (pg_dumpall needs superuser to dump globals/roles).
