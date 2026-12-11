@@ -41,9 +41,15 @@ spec:
   #   longer outage rather than lose commits. If the old primary's pod is
   #   deleted, the kubelet SIGKILLs it at most 1800s (stopDelay) later,
   #   with the same loss risk as an immediate stop.
-  # - CNPG rejects an update that changes imageName and
-  #   postgresql.parameters together, which would fail the whole Flux apps
-  #   Kustomization: change them in separate commits.
+  # - With switchover, CNPG rejects an update that changes a Cluster's
+  #   imageName and postgresql.parameters together, which fails the Flux
+  #   apps Kustomization. Flux applies the latest main, so two commits
+  #   merged before it reconciles still reach CNPG as one update. Change
+  #   them in separate PRs, and merge the second only once `flux get
+  #   kustomization apps` shows the first one's revision applied, and the
+  #   Cluster reports "Cluster in healthy state" (CNPG: new settings may
+  #   not suit pods still on the old image; apps turning Ready doesn't
+  #   wait for the rollout). Revert them the same way, one at a time.
   # - The primary PDB (minAvailable 1) never allows evicting the primary.
   #   On a cordon CNPG switches over first, once every instance is ready,
   #   every other instance is on another node, and a ready, streaming

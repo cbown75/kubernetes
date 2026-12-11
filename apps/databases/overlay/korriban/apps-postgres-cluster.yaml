@@ -9,7 +9,8 @@ spec:
   imageName: ghcr.io/cloudnative-pg/postgresql:16.14
   primaryUpdateStrategy: unsupervised
   # Switchover, switchoverDelay and PDB behaviour, including when a
-  # switchover can lose commits: see infra-postgres-cluster.yaml.
+  # switchover can lose commits and how to change imageName and
+  # postgresql.parameters: see infra-postgres-cluster.yaml.
   primaryUpdateMethod: switchover
   switchoverDelay: 3600
   enablePDB: true
