@@ -203,44 +203,47 @@ spec:
               # hour before (offset 5m). The baseline is the node's own recent
               # level, so heavy NFS I/O and an earlier heavy period don't
               # match, and nodes without NFS (baseline under 1/s) are skipped.
-              # A median ignores one-minute and post-reboot bursts. Recorded,
-              # so NodeNetworkStorageStall can keep using it across a
-              # Prometheus restart or evaluation gap.
-              - record: node:nfs_stall:baseline
+              # A median ignores one-minute and post-reboot bursts.
+              - record: node:nfs_stall_onset:baseline
                 expr: >-
-                  quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m] offset 5m)
-                  and on (node) (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) < 0.2 * quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m] offset 5m))
-                  and on (node) (quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m] offset 5m) > 1)
+                  ((quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m] offset 5m) > 1) > on (node) (5 * sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m]))))
                   and on (node) (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) > 0.1)
                   and on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}) > 2)
+              # A stall in progress, valued with the baseline from its onset.
+              # It starts once the onset matches on two evaluations in a row
+              # and carries itself forward (last_over_time, so a Prometheus
+              # restart or gap under 10 minutes doesn't end it) until the node
+              # has recovered for 5 straight minutes: iowait at or below 0.1,
+              # at most 2 blocked tasks, or NFS back to 80% of its baseline. A
+              # trickle of NFS to another server doesn't end it, and it needs
+              # a new onset to start again, except that a relapse within 10
+              # minutes of recovering continues it. While node-exporter is
+              # missing the stall can't be seen to recover, so it holds for
+              # up to 2 hours after the node's last sample.
+              - record: node:nfs_stall_active:baseline
+                expr: >-
+                  (
+                    max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[10m]))
+                    unless on (node) (min_over_time((clamp_max((avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) <= bool 0.1) + on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}) <= bool 2) + on (node) (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) >= bool on (node) (0.8 * max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[10m])))), 1))[5m:1m]) == 1)
+                    and on (node) max by (node) (max_over_time(node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[2h]))
+                  )
+                  or on (node) (max by (node) (node:nfs_stall_onset:baseline{job="", instance=""}) and on (node) (max by (node) (count_over_time(node:nfs_stall_onset:baseline{job="", instance=""}[2m])) >= 2))
               # Processes on the node are stuck on network storage. On
               # 2026-12-10 a wedged NFS connection froze endor's Postgres
               # primaries this way, and CNPG couldn't fail over (BOW-915).
-              # - It fires at onset (the record above), then holds while
-              #   iowait and blocked tasks stay high and NFS stays below a
-              #   fifth of the baseline recorded at onset, for up to 12 hours.
-              #   The onset baseline itself decays during a stall, so the
-              #   hold needs the recorded one. NFS coming back releases it.
+              # - The records above decide when it starts and ends.
               # - node_nfs_rpcs_total counts every NFS server. On a node that
               #   also mounts sith, a holocron stall shows only while holocron
               #   carries most of that node's NFS traffic.
-              # - The record is read with job="" and instance="" so a series
+              # - The records are read with job="" and instance="" so a series
               #   of the same name from elsewhere doesn't count.
               - alert: NodeNetworkStorageStall
-                expr: >-
-                  max by (node) (node:nfs_stall:baseline{job="", instance=""})
-                  or on (node) (
-                    (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) > 0.1)
-                    and on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}) > 2)
-                    and on (node) (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) < 0.2 * max by (node) (max_over_time(node:nfs_stall:baseline{job="", instance=""}[12h])))
-                  )
-                for: 1m
-                keep_firing_for: 10m
+                expr: max by (node) (node:nfs_stall_active:baseline{job="", instance=""})
                 labels:
                   severity: critical
                 annotations:
                   summary: "NFS is stalled on {{ $labels.node }}"
-                  description: "{{ $labels.node }} has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+                  description: "{{ $labels.node }} has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
           - name: kubernetes.rules
             rules:
               # Pod crash looping
@@ -595,7 +598,7 @@ spec:
                   description: "gotk_resource_info is absent for {{ $labels.customresource_kind }}, so the Flux alerts no longer cover it. Likely causes in order: the CRD version pinned in flux-resource-config.yaml is no longer served after a Flux upgrade; a second kind in the same group/version was added sharing the gotk_resource_info family name, which makes kube-state-metrics silently register only one of them; kube-state-metrics RBAC. Confirm with: curl kube-state-metrics.monitoring.svc:8080/metrics | grep gotk_resource_info"
           - name: database.rules
             rules:
-              # No Ready pod owned by the cluster carries the
+              # No Ready pod owned by this cluster (by name) carries the
               # cnpg.io/instanceRole=primary label, the -rw Service's selector,
               # so -rw has no endpoint and its apps are down. CNPG normally
               # promotes a replica within seconds; this fires when it can't,
@@ -605,15 +608,21 @@ spec:
               # compromised instance can move it; CNPGPrimaryChanged makes
               # every move visible. It also fires while a new or restored
               # cluster is still setting up its primary. Hibernated clusters
-              # are skipped.
+              # are skipped; a cluster missing its info series isn't.
+              # Ownership comes from ownerReferences, which whoever creates a
+              # pod sets, so it is advisory until an admission policy limits
+              # who can create CNPG-labelled pods (BOW-921).
               - alert: CNPGPrimaryNotReady
                 expr: >-
-                  max by (namespace, name) (kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation!="on"})
+                  max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"})
                   unless on (namespace, name) (
-                    label_replace(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_instance_role="primary"}, "name", "$1", "label_cnpg_io_cluster", "(.+)")
-                    and on (namespace, pod) (kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="true"} == 1)
-                    and on (namespace, pod) kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", created_by_kind="Cluster"}
+                    max by (namespace, name, pod) (
+                      label_replace(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_instance_role="primary"}, "name", "$1", "label_cnpg_io_cluster", "(.+)")
+                      and on (namespace, pod) (kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="true"} == 1)
+                    )
+                    and on (namespace, pod, name) label_replace(kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", created_by_kind="Cluster"}, "name", "$1", "created_by_name", "(.+)")
                   )
+                  unless on (namespace, name) (kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation="on"} unless on (namespace, name) kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation!="on"})
                 for: 2m
                 labels:
                   severity: critical
@@ -650,6 +659,7 @@ spec:
                       max_over_time(label_replace(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_instance_role="primary"}, "name", "$1", "label_cnpg_io_cluster", "(.+)")[15m:1m])
                     )
                   ) > 1
+                  and on (namespace, name) max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"})
                 labels:
                   severity: info
                 annotations:
@@ -659,14 +669,16 @@ spec:
               # the restart of one instance in a rolling update; a stalled,
               # Pending or missing instance fires. Ready instances are counted
               # both from Cluster status (instance-writable) and from Ready
-              # instance pods; either short fires. A missing count is 0, and
-              # hibernated clusters are skipped (CNPGClusterHibernated).
+              # instance pods this cluster owns (each pod counted once, even
+              # with duplicate series); either short fires. A missing count
+              # is 0, and hibernated clusters are skipped
+              # (CNPGClusterHibernated).
               - alert: CNPGClusterDegraded
                 expr: >-
                   (
                     (max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) - (min by (namespace, name) (kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) * 0)) > 0
                     or
-                    (max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) - (count by (namespace, name) (label_replace(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_pod_role="instance"}, "name", "$1", "label_cnpg_io_cluster", "(.+)") and on (namespace, pod) (kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="true"} == 1)) or max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) * 0)) > 0
+                    (max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) - (count by (namespace, name) (count by (namespace, name, pod) (label_replace(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_pod_role="instance"}, "name", "$1", "label_cnpg_io_cluster", "(.+)") and on (namespace, pod) (kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="true"} == 1)) and on (namespace, pod, name) label_replace(kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", created_by_kind="Cluster"}, "name", "$1", "created_by_name", "(.+)")) or max by (namespace, name) (kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) * 0)) > 0
                   )
                   unless on (namespace, name) (kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation="on"} unless on (namespace, name) kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation!="on"})
                 for: 5m

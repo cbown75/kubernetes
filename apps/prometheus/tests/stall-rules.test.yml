@@ -13,6 +13,8 @@ tests:
   # from another scrape job doesn't suppress it.
   - interval: 1m
     input_series:
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x30'
       - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", current_primary="immich-postgres-2", target_primary="immich-postgres-2"}'
         values: '1x30'
       - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="immich-postgres-2", label_cnpg_io_cluster="immich-postgres", label_cnpg_io_instance_role="primary", label_cnpg_io_pod_role="instance"}'
@@ -39,6 +41,8 @@ tests:
   # the primary move shows as an info alert.
   - interval: 1m
     input_series:
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x40'
       - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", current_primary="immich-postgres-2", target_primary="immich-postgres-2"}'
         values: '1x30'
       - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="immich-postgres-2", label_cnpg_io_cluster="immich-postgres", label_cnpg_io_instance_role="primary", label_cnpg_io_pod_role="instance"}'
@@ -52,6 +56,10 @@ tests:
       - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="immich-postgres-2", condition="true"}'
         values: '1x10 0x30'
       - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="immich-postgres-1", condition="true"}'
+        values: '1x40'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="ghost-1", label_cnpg_io_cluster="ghost-postgres", label_cnpg_io_instance_role="primary", label_cnpg_io_pod_role="instance"}'
+        values: '1x40'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="ghost-2", label_cnpg_io_cluster="ghost-postgres", label_cnpg_io_instance_role="primary", label_cnpg_io_pod_role="instance"}'
         values: '1x40'
     alert_rule_test:
       - {eval_time: 5m, alertname: CNPGPrimaryNotReady, exp_alerts: []}
@@ -70,6 +78,8 @@ tests:
   # A failover that takes 3 minutes pages.
   - interval: 1m
     input_series:
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x35'
       - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", current_primary="immich-postgres-2", target_primary="immich-postgres-2"}'
         values: '1x30'
       - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="immich-postgres-2", label_cnpg_io_cluster="immich-postgres", label_cnpg_io_instance_role="primary", label_cnpg_io_pod_role="instance"}'
@@ -94,12 +104,33 @@ tests:
               description: "The primary of databases/immich-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check kubectl -n databases get cluster immich-postgres, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
       - {eval_time: 20m, alertname: CNPGPrimaryNotReady, exp_alerts: []}
 
-  # Only a Ready pod the operator labelled primary and the Cluster owns
+  # Only a Ready pod the operator labelled primary and this Cluster owns
   # counts: status naming a Ready replica doesn't help, a labelled pod not
-  # owned by a Cluster doesn't count, and a cluster with no labelled pod
-  # pages. A hibernated cluster doesn't page; it gets an info alert.
+  # owned by a Cluster or owned by another Cluster doesn't count, and a
+  # cluster with no labelled pod pages, even with no info series. A
+  # hibernated cluster doesn't page; it gets an info alert.
   - interval: 1m
     input_series:
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="infra-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="sleepy-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="lost-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="harbor-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="harbor-postgres", current_primary="harbor-postgres-1", target_primary="harbor-postgres-1"}'
+        values: '1x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-9", label_cnpg_io_cluster="harbor-postgres", label_cnpg_io_instance_role="primary", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-9", created_by_kind="Cluster", created_by_name="apps-postgres"}'
+        values: '1x30'
+      - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-9", condition="true"}'
+        values: '1x30'
       - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", current_primary="apps-postgres-1", target_primary="apps-postgres-1"}'
         values: '1x30'
       - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-1", label_cnpg_io_cluster="apps-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
@@ -140,6 +171,14 @@ tests:
             exp_annotations:
               summary: "CNPG cluster databases/immich-postgres has no ready primary"
               description: "The primary of databases/immich-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check kubectl -n databases get cluster immich-postgres, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+          - exp_labels: {severity: critical, namespace: databases, name: lost-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/lost-postgres has no ready primary"
+              description: "The primary of databases/lost-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check kubectl -n databases get cluster lost-postgres, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
+          - exp_labels: {severity: critical, namespace: databases, name: harbor-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/harbor-postgres has no ready primary"
+              description: "The primary of databases/harbor-postgres has not been Ready for 2 minutes, so its apps can't reach the database. Check kubectl -n databases get cluster harbor-postgres, the primary's node (NodeNetworkStorageStall, KubeNodeNotReady) and the CNPG operator log."
       - eval_time: 5m
         alertname: CNPGClusterHibernated
         exp_alerts:
@@ -173,8 +212,10 @@ tests:
 
   # Missing instances warn after 5 minutes: from status (including an absent
   # count, and a duplicate series reporting more) or from Ready instance
-  # pods when status claims all are ready. A full set and a hibernated
-  # cluster stay quiet, and a missing info series doesn't silence it.
+  # pods when status claims all are ready. A pod with duplicate series counts
+  # once, and a pod owned by another Cluster doesn't count. A full set and a
+  # hibernated cluster stay quiet, and a missing info series doesn't
+  # silence it.
   - interval: 1m
     input_series:
       - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
@@ -275,10 +316,60 @@ tests:
         values: '1x30'
       - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="sleepy-postgres", current_primary="sleepy-postgres-1", target_primary="sleepy-postgres-1", hibernation="on"}'
         values: '1x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="dup-postgres"}'
+        values: '3x30'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="dup-postgres"}'
+        values: '3x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-1", label_cnpg_io_cluster="dup-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-1", condition="true"}'
+        values: '1x30'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-1", created_by_kind="Cluster", created_by_name="dup-postgres"}'
+        values: '1x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", instance="b", namespace="databases", pod="dup-postgres-1", label_cnpg_io_cluster="dup-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-2", label_cnpg_io_cluster="dup-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-2", condition="true"}'
+        values: '1x30'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-2", created_by_kind="Cluster", created_by_name="dup-postgres"}'
+        values: '1x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", instance="b", namespace="databases", pod="dup-postgres-2", label_cnpg_io_cluster="dup-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-3", label_cnpg_io_cluster="dup-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-3", condition="true"}'
+        values: '0x30'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="dup-postgres-3", created_by_kind="Cluster", created_by_name="dup-postgres"}'
+        values: '1x30'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="fake-postgres"}'
+        values: '2x30'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="fake-postgres"}'
+        values: '2x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="fake-postgres-1", label_cnpg_io_cluster="fake-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="fake-postgres-1", condition="true"}'
+        values: '1x30'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="fake-postgres-1", created_by_kind="Cluster", created_by_name="fake-postgres"}'
+        values: '1x30'
+      - series: 'kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-9", label_cnpg_io_cluster="fake-postgres", label_cnpg_io_instance_role="replica", label_cnpg_io_pod_role="instance"}'
+        values: '1x30'
+      - series: 'kube_pod_status_ready{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-9", condition="true"}'
+        values: '1x30'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", pod="apps-postgres-9", created_by_kind="Cluster", created_by_name="apps-postgres"}'
+        values: '1x30'
     alert_rule_test:
       - eval_time: 9m
         alertname: CNPGClusterDegraded
         exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, name: dup-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/dup-postgres is missing instances"
+              description: "databases/dup-postgres has had 1 fewer ready instances than its spec asks for, for 5 minutes, so it has less redundancy than intended."
+          - exp_labels: {severity: warning, namespace: databases, name: fake-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/fake-postgres is missing instances"
+              description: "databases/fake-postgres has had 1 fewer ready instances than its spec asks for, for 5 minutes, so it has less redundancy than intended."
           - exp_labels: {severity: warning, namespace: databases, name: infra-postgres}
             exp_annotations:
               summary: "CNPG cluster databases/infra-postgres is missing instances"
@@ -286,6 +377,14 @@ tests:
       - eval_time: 12m
         alertname: CNPGClusterDegraded
         exp_alerts:
+          - exp_labels: {severity: warning, namespace: databases, name: dup-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/dup-postgres is missing instances"
+              description: "databases/dup-postgres has had 1 fewer ready instances than its spec asks for, for 5 minutes, so it has less redundancy than intended."
+          - exp_labels: {severity: warning, namespace: databases, name: fake-postgres}
+            exp_annotations:
+              summary: "CNPG cluster databases/fake-postgres is missing instances"
+              description: "databases/fake-postgres has had 1 fewer ready instances than its spec asks for, for 5 minutes, so it has less redundancy than intended."
           - exp_labels: {severity: warning, namespace: databases, name: immich-postgres}
             exp_annotations:
               summary: "CNPG cluster databases/immich-postgres is missing instances"
@@ -449,9 +548,9 @@ tests:
   # The 2026-12-10 shape: NFS at about 3 requests/s, then a stall from
   # minute 41 to 140 (iowait and blocked tasks up, NFS flat), with a
   # reconnect burst at minute 50, then recovery. The alert holds through
-  # the burst and after the onset baseline decays, and resolves after
-  # recovery. Also a node with a second NFS server whose traffic drops from
-  # 30/s to 4/s rather than to zero.
+  # the burst and after the onset baseline decays, and resolves 5 minutes
+  # after recovery. Also a node with a second NFS server whose traffic
+  # drops from 30/s to 4/s rather than to zero, which recovers at minute 65.
   - interval: 1m
     input_series:
       - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
@@ -461,11 +560,11 @@ tests:
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
         values: '0+180x40 7200x9 8700x91 8700+180x30'
       - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-coruscant", cpu="0", mode="iowait"}'
-        values: '0x40 0+30x24'
+        values: '0x40 0+30x24 720x80'
       - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-coruscant"}'
-        values: '0x40 6x24'
+        values: '0x40 6x24 0x80'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-coruscant"}'
-        values: '0+1800x40 72000+240x24'
+        values: '0+1800x40 72000+240x24 77760+1800x80'
     alert_rule_test:
       - {eval_time: 41m, alertname: NodeNetworkStorageStall, exp_alerts: []}
       - eval_time: 46m
@@ -474,53 +573,53 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
           - exp_labels: {severity: critical, node: talos-worker-coruscant}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-coruscant"
-              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
       - eval_time: 51m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
           - exp_labels: {severity: critical, node: talos-worker-coruscant}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-coruscant"
-              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
       - eval_time: 131m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
       - {eval_time: 165m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
-  # A hang of 5 hours keeps firing while iowait and blocked tasks stay high
-  # and NFS stays down, then resolves after recovery.
+  # A hang of 14 hours keeps firing while iowait and blocked tasks stay
+  # high and NFS stays down, then resolves after recovery.
   - interval: 1m
     input_series:
       - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
-        values: '0x40 0+30x300 9000x40'
+        values: '0x40 0+30x840 25200x40'
       - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
-        values: '0x40 6x300 0x40'
+        values: '0x40 6x840 0x40'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
-        values: '0+180x40 7200x300 7200+180x40'
+        values: '0+180x40 7200x840 7200+180x40'
     alert_rule_test:
-      - eval_time: 330m
+      - eval_time: 800m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
-      - {eval_time: 370m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
+      - {eval_time: 900m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
-  # NFS traffic returning releases the alert even though iowait and blocked
-  # tasks stay high afterwards (local catch-up work).
+  # NFS traffic back near its earlier level releases the alert even though
+  # iowait and blocked tasks stay high afterwards (local catch-up work).
   - interval: 1m
     input_series:
       - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
@@ -536,12 +635,11 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
       - {eval_time: 125m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # A stall pages across a node-exporter restart (new pod label, counter
-  # starting over) in the baseline window, and whatever the node's disks
-  # are doing.
+  # starting over) in the baseline window.
   - interval: 1m
     input_series:
       - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-genosis", pod="ne-old", cpu="0", mode="iowait"}'
@@ -554,18 +652,12 @@ tests:
         values: '500000+180x20 stale'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-genosis", pod="ne-new"}'
         values: '_x21 0+180x19 3420x24'
-      - series: 'node_disk_io_time_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-genosis", pod="ne-new", device="sdb"}'
-        values: '_x21 0+60x43'
       - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine", cpu="0", mode="iowait"}'
         values: '0x40 0+30x24'
       - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine"}'
         values: '0x40 6x24'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine"}'
         values: '0+180x40 7200x24'
-      - series: 'node_disk_io_time_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine", device="sda"}'
-        values: '0x40 0+50x24'
-      - series: 'node_disk_reads_completed_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine", device="sda"}'
-        values: '0x40 0+600x24'
     alert_rule_test:
       - eval_time: 46m
         alertname: NodeNetworkStorageStall
@@ -573,11 +665,11 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-genosis}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-genosis"
-              description: "talos-worker-genosis has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-genosis has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
           - exp_labels: {severity: critical, node: talos-worker-tatooine}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-tatooine"
-              description: "talos-worker-tatooine has high iowait and blocked processes and its NFS traffic is below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it; the alert resolves about 10 minutes after NFS traffic returns."
+              description: "talos-worker-tatooine has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
 
   # No alert when a one-minute burst of 74,000 requests is followed by
   # normal traffic, when a node's NFS traffic halves because its other
@@ -639,3 +731,106 @@ tests:
         values: '0x64'
     alert_rule_test:
       - {eval_time: 50m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # A trickle of NFS (0.67/s, for example to another server) doesn't
+  # release a stall while iowait and blocked tasks stay high.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x80'
+      - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x80'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x29 7200+40x50'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
+      - eval_time: 115m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
+
+  # After a stall recovers with less NFS traffic than before (its workloads
+  # moved), local I/O pressure two hours later doesn't page.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x20 600x140 600+30x60'
+      - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x20 0x140 6x60'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x20 7200+30x200'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
+      - {eval_time: 220m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+      - {eval_time: 255m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # A stall keeps firing while node-exporter is gone (its series stop at
+  # minute 60), and resolves 2 hours after the node's last sample.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x20'
+      - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x20'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x20'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
+      - eval_time: 170m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves once the node has had no I/O pressure, or NFS has been back at its earlier level, for 5 minutes."
+      - {eval_time: 190m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # A one-minute spike of blocked tasks during an NFS lull matches the onset
+  # once and doesn't page.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x24'
+      - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x49 6 0x14'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x24'
+    alert_rule_test:
+      - {eval_time: 51m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+      - {eval_time: 55m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # The stall records count only as written by the rules here (no job or
+  # instance label): same-named series from a scrape job don't page.
+  - interval: 1m
+    input_series:
+      - series: 'node:nfs_stall_onset:baseline{job="kubernetes-pods", node="talos-worker-tatooine"}'
+        values: '5x40'
+      - series: 'node:nfs_stall_active:baseline{job="kubernetes-pods", node="talos-worker-tatooine"}'
+        values: '5x40'
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine", cpu="0", mode="iowait"}'
+        values: '0+30x40'
+      - series: 'node_procs_blocked{job="kubernetes-pods", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-tatooine"}'
+        values: '6x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NodeNetworkStorageStall, exp_alerts: []}

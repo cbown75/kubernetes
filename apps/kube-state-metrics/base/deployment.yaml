@@ -30,7 +30,9 @@ spec:
             - weight: 100
               podAffinityTerm:
                 topologyKey: kubernetes.io/hostname
-                namespaceSelector: {}
+                # Only the namespace the CNPG clusters run in, so pods
+                # elsewhere can't steer where this lands.
+                namespaces: [databases]
                 # matchExpressions, not matchLabels: the kustomization's
                 # commonLabels would add this app's own labels to matchLabels.
                 labelSelector:
