@@ -3,7 +3,9 @@
 # database.rules (../base/helmrelease.yaml). Inputs carry the labels of the
 # real scrape jobs. The job pins filter series from other jobs (accidental
 # duplicates); they don't stop a target that forges the job label
-# (honor_labels, BOW-920). Run with rules-test.sh.
+# (honor_labels, BOW-920). promtool evaluates every interval, so missed
+# evaluations and Prometheus restarts aren't covered. Run with
+# rules-test.sh.
 rule_files:
   - alerting_rules.yml
 evaluation_interval: 1m
@@ -576,29 +578,29 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           - exp_labels: {severity: critical, node: talos-worker-coruscant}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-coruscant"
-              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 51m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           - exp_labels: {severity: critical, node: talos-worker-coruscant}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-coruscant"
-              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-coruscant has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 131m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 165m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # A hang of 14 hours keeps firing while iowait and blocked tasks stay
@@ -618,7 +620,7 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 900m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # NFS traffic back near its earlier level releases the alert even though
@@ -638,7 +640,7 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 125m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # A stall pages across a node-exporter restart (new pod label, counter
@@ -668,11 +670,11 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-genosis}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-genosis"
-              description: "talos-worker-genosis has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-genosis has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           - exp_labels: {severity: critical, node: talos-worker-tatooine}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-tatooine"
-              description: "talos-worker-tatooine has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-tatooine has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
 
   # No alert when a one-minute burst of 74,000 requests is followed by
   # normal traffic, when a node's NFS traffic halves because its other
@@ -752,14 +754,14 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 115m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
 
   # After a stall recovers with less NFS traffic than before (its workloads
   # moved), local I/O pressure two hours later doesn't page.
@@ -778,7 +780,7 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 220m, alertname: NodeNetworkStorageStall, exp_alerts: []}
       - {eval_time: 255m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
@@ -799,14 +801,14 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 170m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 190m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # A one-minute spike of blocked tasks during an NFS lull matches the onset
@@ -858,35 +860,35 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 59m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 61m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 63m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 66m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 74m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # A relapse within 30 minutes of recovering fires again after two bad
@@ -906,7 +908,7 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 76m, alertname: NodeNetworkStorageStall, exp_alerts: []}
       - eval_time: 88m
         alertname: NodeNetworkStorageStall
@@ -914,10 +916,11 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
 
   # Release thresholds: NFS back to 70% of its baseline holds, 90%
-  # releases; 2 blocked tasks releases; iowait at 0.08 releases. 200
+  # releases; 2 blocked tasks releases; iowait at 0.08 with blocked tasks
+  # still high holds (a CPU-bound node shows little iowait). 200
   # minutes of normal traffic first, so the day's median is the normal rate.
   - interval: 1m
     input_series:
@@ -952,26 +955,30 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           - exp_labels: {severity: critical, node: talos-worker-genosis}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-genosis"
-              description: "talos-worker-genosis has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-genosis has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           - exp_labels: {severity: critical, node: talos-worker-tatooine}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-tatooine"
-              description: "talos-worker-tatooine has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-tatooine has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           - exp_labels: {severity: critical, node: talos-worker-ziost}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-ziost"
-              description: "talos-worker-ziost has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-ziost has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - eval_time: 245m
         alertname: NodeNetworkStorageStall
         exp_alerts:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+          - exp_labels: {severity: critical, node: talos-worker-ziost}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-ziost"
+              description: "talos-worker-ziost has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
 
   # A node whose NFS counter disappears mid-stall still releases once its
   # iowait and blocked tasks recover.
@@ -990,7 +997,7 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
       - {eval_time: 90m, alertname: NodeNetworkStorageStall, exp_alerts: []}
 
   # A forged baseline with no job or instance label (an honor_labels
@@ -1070,7 +1077,7 @@ tests:
           - exp_labels: {severity: critical, node: talos-worker-endor}
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
-              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
 
   # After a stall is released, a single bad sample within 30 minutes
   # doesn't bring it back (endor), and node-exporter going stale right
@@ -1094,3 +1101,164 @@ tests:
       - {eval_time: 73m, alertname: NodeNetworkStorageStall, exp_alerts: []}
       - {eval_time: 76m, alertname: NodeNetworkStorageStall, exp_alerts: []}
       - {eval_time: 78m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # A stall that starts after a busy hour (100/s against a day at 4/s),
+  # with 4/s still flowing to another server, holds: the cap is the day's
+  # highest half-hour median, not its typical level.
+  - interval: 1m
+    input_series:
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+240x1440 345600+6000x60 705600+240x100'
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x1500 0+30x100'
+      - series: 'node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x1500 6x100'
+    alert_rule_test:
+      - eval_time: 1540m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - eval_time: 1590m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+
+  # node-exporter going stale right after a stall starts doesn't drop it;
+  # it holds for 2 hours after the node's last sample.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x2 stale'
+      - series: 'node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x2 stale'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x2 stale'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - eval_time: 150m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - {eval_time: 175m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # A stall on a CPU-bound node (iowait falls to 0.05 while tasks stay
+  # blocked and NFS stays down) holds.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x10 300+3x60'
+      - series: 'node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x70'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x70'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+
+  # After recovering with NFS healthy but lower (1.8/s against 3/s), local
+  # I/O with blocked tasks doesn't bring the stall back.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x19 570x19 570+30x10 870x20'
+      - series: 'node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x19 0x19 6x10 0x20'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x19 7200+108x50'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - {eval_time: 75m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+      - {eval_time: 85m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+      - {eval_time: 90m, alertname: NodeNetworkStorageStall, exp_alerts: []}
+
+  # The endor 20:04-20:11 shape: five recovered samples end the stall, it
+  # wedges again a few minutes later, and the alert fires throughout. The
+  # record itself ends on the fifth recovered sample, not the fourth.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x50'
+      - series: 'node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x19 0x6 6x24'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x50'
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - eval_time: 69m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - eval_time: 68m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+      - eval_time: 75m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+    promql_expr_test:
+      - expr: 'node:nfs_stall_active:baseline'
+        eval_time: 64m
+        exp_samples:
+          - labels: 'node:nfs_stall_active:baseline{node="talos-worker-endor"}'
+            value: 3
+      - {expr: 'node:nfs_stall_active:baseline', eval_time: 65m, exp_samples: []}
+
+  # A stall whose NFS counter goes stale holds while tasks stay blocked.
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor", cpu="0", mode="iowait"}'
+        values: '0x40 0+30x60'
+      - series: 'node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0x40 6x60'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="talos-worker-endor"}'
+        values: '0+180x40 7200x10 stale'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: NodeNetworkStorageStall
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-endor}
+            exp_annotations:
+              summary: "NFS is stalled on talos-worker-endor"
+              description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."

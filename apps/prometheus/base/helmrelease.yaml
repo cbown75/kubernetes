@@ -205,85 +205,102 @@ spec:
               # hour before (offset 5m). The baseline is the node's own recent
               # level, so heavy NFS I/O and an earlier heavy period don't
               # match, and nodes without NFS (baseline under 1/s) are skipped.
-              # A median ignores one-minute and post-reboot bursts. Inputs
-              # are pinned to node-exporter in monitoring, so a pod elsewhere
-              # labelled like it doesn't count.
+              # A median ignores one-minute and post-reboot bursts. Inputs are
+              # pinned to node-exporter in monitoring, which filters accidental
+              # duplicates; kubernetes-pods has honor_labels, so a target can
+              # still forge them (BOW-920).
               - record: node:nfs_stall_onset:baseline
                 expr: >-
                   ((quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m] offset 5m) > 1) > on (node) (5 * sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m]))))
                   and on (node) (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) > 0.1)
                   and on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}) > 2)
-              # Each node's median NFS request rate over the last day: the cap
-              # on a stall's baseline, so an inflated or injected baseline
-              # can't make NFS recovery unreachable.
-              - record: node:nfs_rpcs_rate:median24h
-                expr: quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[24h:5m])
-              # Per minute, for a node with a stall in the last 30 minutes:
-              # 1 if it looks recovered (iowait at or below 0.1, at most 2
-              # blocked tasks, or NFS back to 80% of the stall's baseline
-              # (capped at that median) and at least 1/s), else 0. A missing NFS counter counts as not
-              # recovered through NFS; no sample at all is written while
+              # Per minute, for a node with a stall in the last 30 minutes: 1
+              # if it looks recovered (at most 2 blocked tasks, or NFS back to
+              # 80% of the stall's baseline and at least 1/s), else 0. iowait
+              # isn't used: a CPU-bound node shows no iowait while its tasks
+              # are still stuck. The baseline is capped at the node's highest
+              # 30-minute median over the last day (nfs-baseline rules), so a
+              # forged or inflated value can't make NFS recovery unreachable
+              # and a real one is never lowered. A missing NFS counter counts
+              # as not recovered through NFS; nothing is written while
               # node-exporter is missing.
               - record: node:nfs_stall_recovery:ok
                 expr: >-
                   clamp_max(
-                    (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) <= bool 0.1) + on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}) <= bool 2)
+                    (max by (node) (node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}) <= bool 2)
                     + on (node) (
-                      ((sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) >= bool on (node) (0.8 * ((max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) < on (node) max by (node) (node:nfs_rpcs_rate:median24h{job="", instance=""})) or on (node) (max by (node) (node:nfs_rpcs_rate:median24h{job="", instance=""}) and on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))) or on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))))) * on (node) (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) >= bool 1))
+                      ((sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) >= bool on (node) (0.8 * ((max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) < on (node) ((max by (node) (last_over_time(node:nfs_rpcs_rate:peak_median24h{job="", instance=""}[15m])) >= on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) or on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m]))) or on (node) (((max by (node) (last_over_time(node:nfs_rpcs_rate:peak_median24h{job="", instance=""}[15m])) >= on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) or on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) and on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))) or on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))))) * on (node) (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])) >= bool 1))
                       or on (node) (max by (node) (node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}) * 0)
                     ),
                     1
                   )
                   and on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))
-              # A stall in progress (candidate, then active), valued with its
-              # baseline. The active value is capped at the node's 24-hour
-              # median NFS rate. A stall
+              # A stall in progress, valued with its baseline. It
               # - starts once the onset matches on two evaluations in a row;
-              # - continues from the previous evaluation until five
-              #   consecutive recovery samples are all 1 (a gap in the
-              #   samples doesn't count as recovery);
+              # - continues from its last sample in the last 30 minutes unless
+              #   five recovery samples in a row were 1 in that time, so
+              #   Prometheus gaps and missed evaluations don't end it;
               # - holds while node-exporter is missing, for up to 2 hours
-              #   after the last recovery sample;
-              # - resumes within 30 minutes of its last sample, after a
-              #   Prometheus gap or a relapse, once two recovery samples in
-              #   a row are 0.
+              #   after its last sample for the node;
+              # - after a recovery, comes back within 30 minutes only if two
+              #   recovery samples in a row are 0, iowait is high and NFS is
+              #   again below a fifth of the baseline. After a reboot a
+              #   node's NFS often stays low while its pods start, so local
+              #   start-up I/O in that window can still re-page.
               # A Prometheus gap longer than 30 minutes during a long stall
-              # loses it: the onset can't match again (BOW-919).
-              - record: node:nfs_stall_candidate:baseline
-                expr: >-
-                  (
-                    (
-                      (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[90s])) unless on (node) (sum_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[5m]) >= 5))
-                      and on (node) (count_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2h]) > 0)
-                    )
-                    or on (node) (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) and on (node) ((count_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2m]) - sum_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2m])) >= 2))
-                    or on (node) (max by (node) (node:nfs_stall_onset:baseline{job="", instance=""}) and on (node) (max by (node) (count_over_time(node:nfs_stall_onset:baseline{job="", instance=""}[2m])) >= 2))
-                  )
+              # loses it: the onset can't match again (BOW-919). promtool
+              # can't skip evaluations, so the gap handling is untested.
               - record: node:nfs_stall_active:baseline
                 expr: >-
-                  (node:nfs_stall_candidate:baseline{job="", instance=""} < on (node) max by (node) (node:nfs_rpcs_rate:median24h{job="", instance=""}))
-                  or on (node) (max by (node) (node:nfs_rpcs_rate:median24h{job="", instance=""}) and on (node) node:nfs_stall_candidate:baseline{job="", instance=""})
-                  or on (node) node:nfs_stall_candidate:baseline{job="", instance=""}
+                  (
+                    (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) unless on (node) (max by (node) (max_over_time((sum by (node) (sum_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[5m])) >= bool 5)[30m:1m])) == 1))
+                    and on (node) max by (node) (max_over_time(node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[2h]))
+                  )
+                  or on (node) (
+                    max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))
+                    and on (node) ((sum by (node) (count_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2m])) - sum by (node) (sum_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2m]))) >= 2)
+                    and on (node) (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) > 0.1)
+                    and on (node) ((5 * sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m]))) < on (node) ((max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) < on (node) ((max by (node) (last_over_time(node:nfs_rpcs_rate:peak_median24h{job="", instance=""}[15m])) >= on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) or on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m]))) or on (node) (((max by (node) (last_over_time(node:nfs_rpcs_rate:peak_median24h{job="", instance=""}[15m])) >= on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) or on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) and on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))) or on (node) max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))))
+                  )
+                  or on (node) (max by (node) (node:nfs_stall_onset:baseline{job="", instance=""}) and on (node) (max by (node) (count_over_time(node:nfs_stall_onset:baseline{job="", instance=""}[2m])) >= 2))
               # Processes on the node are stuck on network storage. On
               # 2026-12-10 a wedged NFS connection froze endor's Postgres
               # primaries this way, and CNPG couldn't fail over (BOW-915).
-              # - The records above decide when it starts and ends.
+              # - The records above decide when it starts and ends;
+              #   keep_firing_for bridges a relapse soon after a recovery and
+              #   a missed evaluation, so they don't resolve and page again.
               # - node_nfs_rpcs_total counts every NFS server. On a node that
               #   also mounts sith, a holocron stall shows only while holocron
               #   carries most of that node's NFS traffic.
               # - The records are read with job="" and instance="", which
               #   excludes same-named series from scrape jobs that keep their
-              #   job label; an honor_labels target can still forge them
-              #   (BOW-920).
-              # - Read over the last 90s, so a sample left from before a
-              #   Prometheus restart doesn't keep it firing.
+              #   job label; an honor_labels target or remote-write client
+              #   can still forge them and hold or clear the alert (BOW-920).
               - alert: NodeNetworkStorageStall
-                expr: max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[90s]))
+                expr: max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[150s]))
+                keep_firing_for: 3m
                 labels:
                   severity: critical
                 annotations:
                   summary: "NFS is stalled on {{ $labels.node }}"
-                  description: "{{ $labels.node }} has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves after five straight minutes in which the node's iowait or blocked tasks were low, or its NFS traffic was back near its earlier level."
+                  description: "{{ $labels.node }} has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 3 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+          # Per-node NFS baselines for NodeNetworkStorageStall: the 3-minute
+          # rate and its 30-minute median every minute, and the highest of
+          # those medians over the last day every 5 minutes. Kept out of
+          # infrastructure.rules so the stall rules never read a day of
+          # TSDB (its storage is on holocron, BOW-919).
+          - name: nfs-baseline.rules
+            interval: 1m
+            rules:
+              - record: node:nfs_rpcs:rate3m
+                expr: sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m]))
+              - record: node:nfs_rpcs_rate:median30m
+                expr: quantile_over_time(0.5, node:nfs_rpcs:rate3m{job="", instance=""}[30m])
+          - name: nfs-peak.rules
+            interval: 5m
+            rules:
+              - record: node:nfs_rpcs_rate:peak_median24h
+                expr: max_over_time(node:nfs_rpcs_rate:median30m{job="", instance=""}[24h])
           - name: kubernetes.rules
             rules:
               # Pod crash looping
