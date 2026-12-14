@@ -53,3 +53,54 @@ spec:
             namespace: [metadata, namespace]
             ready: [status, conditions, "[type=Ready]", status]
             suspended: [spec, suspend]
+
+    # CNPG Clusters (BOW-916). Read from the API, so these keep reporting when
+    # an instance is frozen and can't export anything itself. Names are
+    # distinct per family: two kinds sharing one family name make
+    # kube-state-metrics silently register only one of them.
+    - groupVersionKind:
+        group: postgresql.cnpg.io
+        version: v1
+        kind: Cluster
+      metricNamePrefix: kube_cnpg
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        # No phase label: it isn't used by any rule and every value change
+        # starts a new series.
+        - name: "cluster_info"
+          help: "The instance CNPG treats as primary, the one it is promoting, and whether the Cluster is hibernated."
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                current_primary: [status, currentPrimary]
+                target_primary: [status, targetPrimary]
+                hibernation: [metadata, annotations, "cnpg.io/hibernation"]
+        # A StateSet listing only the healthy phase: one bounded series per
+        # Cluster, 1 when healthy and 0 for any other phase, so instances
+        # writing odd status.phase values can't create new series.
+        - name: "cluster_phase"
+          help: "1 when the CNPG Cluster is in a healthy phase, 0 otherwise."
+          each:
+            type: StateSet
+            stateSet:
+              labelName: phase
+              path: [status, phase]
+              list: ["Cluster in healthy state"]
+        - name: "cluster_instances"
+          help: "Instances requested in the CNPG Cluster spec."
+          each:
+            type: Gauge
+            gauge:
+              path: [spec, instances]
+        - name: "cluster_ready_instances"
+          help: "Ready instances reported in the CNPG Cluster status."
+          each:
+            type: Gauge
+            gauge:
+              path: [status, readyInstances]
+              # CNPG omits readyInstances when it is 0; without this the
+              # series would vanish exactly when no instance is ready.
+              nilIsZero: true

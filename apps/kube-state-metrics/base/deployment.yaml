@@ -22,6 +22,24 @@ spec:
         runAsUser: 65534
         seccompProfile:
           type: RuntimeDefault
+      # Prefer a node without CNPG instances, so losing a database node
+      # doesn't also take down the metrics the CNPG alerts read (BOW-916).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                # Only the namespace the CNPG clusters run in, so pods
+                # elsewhere can't steer where this lands.
+                namespaces: [databases]
+                # matchExpressions, not matchLabels: the kustomization's
+                # commonLabels would add this app's own labels to matchLabels.
+                labelSelector:
+                  matchExpressions:
+                    - key: cnpg.io/podRole
+                      operator: In
+                      values: [instance]
       containers:
         - name: kube-state-metrics
           image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0
@@ -30,6 +48,9 @@ spec:
             - --port=8080
             - --telemetry-port=8081
             - --custom-resource-state-config-file=/etc/ksm/flux-resource-config.yaml
+            # CNPG's pod labels, written by the operator: the CNPG alerts
+            # find the primary and the instance pods by them (BOW-916).
+            - --metric-labels-allowlist=pods=[cnpg.io/cluster,cnpg.io/instanceRole,cnpg.io/podRole]
           env:
             - name: GOMEMLIMIT
               value: "400MiB"
