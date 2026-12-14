@@ -218,8 +218,10 @@ spec:
               # against: its baseline, capped at the larger of the node's
               # highest 30-minute median over the last week (nfs-peak rules)
               # and its current 30-minute median. A real baseline is a recent
-              # 30-minute median, so the cap only lowers a forged or inflated
-              # one. Without a peak sample the baseline is used uncapped.
+              # 30-minute median, so the cap mostly bounds a forged or
+              # inflated one (a baseline just above the last recorded peak
+              # can be trimmed slightly). Without a peak sample the baseline
+              # is used uncapped.
               - record: node:nfs_stall_ref:baseline
                 expr: >-
                   (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) < on (node) ((max by (node) (last_over_time(node:nfs_rpcs:rate3m_median30m_max7d{job="", instance=""}[15m])) >= on (node) quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m])) or on (node) (quantile_over_time(0.5, (sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m])))[30m:1m]) and on (node) max by (node) (last_over_time(node:nfs_rpcs:rate3m_median30m_max7d{job="", instance=""}[15m])))))
@@ -258,28 +260,31 @@ spec:
               # - holds while node-exporter is missing, for up to 2 hours
               #   after its last sample for the node;
               # - after a recovery, comes back within 30 minutes if two
-              #   recovery samples in a row are 0, iowait is high and NFS is
-              #   again below a fifth of the reference. After a reboot a
-              #   node's NFS often stays low while its pods start, so local
-              #   start-up I/O in that window can still re-page.
-              # A Prometheus gap longer than 30 minutes during a long stall
-              # loses it: the onset can't match again (BOW-919). A node with
-              # heavy local I/O after a stall may hold until its blocked
-              # tasks fall. promtool can't skip evaluations, so the gap
-              # handling is untested.
+              #   recovery samples in a row are 0 and NFS is again below a
+              #   fifth of the reference, whatever the iowait (a CPU-bound
+              #   node shows little). After a reboot a node's NFS often stays
+              #   low while its pods start, so blocked start-up I/O in that
+              #   window can still re-page.
+              # Known limits (BOW-926): a Prometheus gap longer than 30
+              # minutes during a long stall loses it, since the onset can't
+              # match again (BOW-919); within 30 minutes of a recovery a
+              # missed evaluation can end a relapse; a node with heavy I/O
+              # after a stall may hold until its blocked tasks fall; and a
+              # node whose exporter returns within 30 minutes of the 2-hour
+              # hold ending pages again. promtool can't skip evaluations, so
+              # the gap handling is untested.
               - record: node:nfs_stall_active:baseline
                 expr: >-
                   (
                     (
-                      (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[90s])) unless on (node) (max by (node) (node:nfs_stall_recovered:5m{job="", instance=""}) == 1))
-                      or on (node) (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) unless on (node) (max by (node) (max_over_time(node:nfs_stall_recovered:5m{job="", instance=""}[30m])) == 1))
+                      (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[90s])) unless on (node) (min by (node) (node:nfs_stall_recovered:5m{job="", instance=""}) == 1))
+                      or on (node) (max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m])) unless on (node) (min by (node) (max_over_time(node:nfs_stall_recovered:5m{job="", instance=""}[30m])) == 1))
                     )
                     and on (node) max by (node) (max_over_time(node_procs_blocked{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[2h]))
                   )
                   or on (node) (
                     max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[30m]))
                     and on (node) (min by (node) (count_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2m]) - sum_over_time(node:nfs_stall_recovery:ok{job="", instance=""}[2m])) >= 2)
-                    and on (node) (avg by (node) (rate(node_cpu_seconds_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", mode="iowait"}[3m])) > 0.1)
                     and on (node) ((5 * sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[3m]))) < on (node) max by (node) (node:nfs_stall_ref:baseline{job="", instance=""}))
                   )
                   or on (node) (max by (node) (node:nfs_stall_onset:baseline{job="", instance=""}) and on (node) (max by (node) (count_over_time(node:nfs_stall_onset:baseline{job="", instance=""}[2m])) >= 2))
@@ -298,12 +303,12 @@ spec:
               #   can still forge them and hold or clear the alert (BOW-920).
               - alert: NodeNetworkStorageStall
                 expr: max by (node) (last_over_time(node:nfs_stall_active:baseline{job="", instance=""}[90s]))
-                keep_firing_for: 3m
+                keep_firing_for: 5m
                 labels:
                   severity: critical
                 annotations:
                   summary: "NFS is stalled on {{ $labels.node }}"
-                  description: "{{ $labels.node }} has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 4 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+                  description: "{{ $labels.node }} has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 6 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
           # Per-node NFS baselines for NodeNetworkStorageStall: the 3-minute
           # rate and its 30-minute median every minute, and the highest of
           # those medians over the last week every 5 minutes. Kept out of
