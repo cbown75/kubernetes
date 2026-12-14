@@ -193,7 +193,7 @@ tests:
       - eval_time: 5m
         alertname: CNPGClusterHibernated
         exp_alerts:
-          - exp_labels: {severity: info, namespace: databases, name: sleepy-postgres}
+          - exp_labels: {severity: warning, namespace: databases, name: sleepy-postgres}
             exp_annotations:
               summary: "CNPG cluster databases/sleepy-postgres is hibernated"
               description: "databases/sleepy-postgres has the cnpg.io/hibernation annotation set to on, so its database is down and its other CNPG alerts are off."
@@ -482,7 +482,7 @@ tests:
           - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
             exp_annotations:
               summary: "CNPG cluster metrics are missing"
-              description: "A kube_cnpg_cluster_* family, or kube_pod_labels with the CNPG role labels, is absent, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost."
+              description: "A kube_cnpg_cluster_* family is absent, or kube_pod_labels with the CNPG role labels is absent while some CNPG cluster isn't hibernated, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost. A cluster just woken from hibernation whose pods haven't come back also triggers it; check CNPGPrimaryNotReady."
       - {eval_time: 9m, alertname: KubeStateMetricsDown, exp_alerts: []}
       - eval_time: 12m
         alertname: KubeStateMetricsDown
@@ -1430,3 +1430,109 @@ tests:
             exp_annotations:
               summary: "NFS is stalled on talos-worker-endor"
               description: "talos-worker-endor has high iowait and blocked processes and its NFS traffic fell below a fifth of its level before the stall: an NFS connection is likely wedged. Pods using NFS on that node are frozen and can't be killed, and a Postgres primary there blocks CNPG failover. Confirm with talosctl dmesg on the node (nfs: server ... not responding) before rebooting it. The alert resolves about 6 minutes after five straight minutes with at most 2 blocked tasks or NFS traffic back near its earlier level."
+
+  # With every cluster hibernated, no instance pods exist; that isn't
+  # missing metrics.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", current_primary="x", target_primary="x", hibernation="on"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", phase="Cluster in healthy state"}'
+        values: '0x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '0x20'
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", current_primary="x", target_primary="x", hibernation="on"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", phase="Cluster in healthy state"}'
+        values: '0x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '0x20'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: CNPGMetricsMissing, exp_alerts: []}
+
+  # A running cluster with no role-labelled pods (the label allowlist lost)
+  # pages.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", current_primary="x", target_primary="x"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", phase="Cluster in healthy state"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CNPGMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "CNPG cluster metrics are missing"
+              description: "A kube_cnpg_cluster_* family is absent, or kube_pod_labels with the CNPG role labels is absent while some CNPG cluster isn't hibernated, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost. A cluster just woken from hibernation whose pods haven't come back also triggers it; check CNPGPrimaryNotReady."
+
+  # One cluster hibernated and one running without role-labelled pods
+  # pages; so does a running cluster that is missing its info series.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", current_primary="x", target_primary="x", hibernation="on"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", phase="Cluster in healthy state"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", current_primary="x", target_primary="x"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres", phase="Cluster in healthy state"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="immich-postgres"}'
+        values: '2x20'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CNPGMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "CNPG cluster metrics are missing"
+              description: "A kube_cnpg_cluster_* family is absent, or kube_pod_labels with the CNPG role labels is absent while some CNPG cluster isn't hibernated, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost. A cluster just woken from hibernation whose pods haven't come back also triggers it; check CNPGPrimaryNotReady."
+
+  - interval: 1m
+    input_series:
+      - series: 'kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", current_primary="x", target_primary="x", hibernation="on"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres", phase="Cluster in healthy state"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="apps-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="infra-postgres", phase="Cluster in healthy state"}'
+        values: '1x20'
+      - series: 'kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="infra-postgres"}'
+        values: '2x20'
+      - series: 'kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="databases", name="infra-postgres"}'
+        values: '2x20'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CNPGMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: kubernetes-service-endpoints, service: kube-state-metrics}
+            exp_annotations:
+              summary: "CNPG cluster metrics are missing"
+              description: "A kube_cnpg_cluster_* family is absent, or kube_pod_labels with the CNPG role labels is absent while some CNPG cluster isn't hibernated, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost. A cluster just woken from hibernation whose pods haven't come back also triggers it; check CNPGPrimaryNotReady."

@@ -784,23 +784,28 @@ spec:
                 annotations:
                   summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} has not been healthy for an hour"
                   description: "{{ $labels.namespace }}/{{ $labels.name }} has been outside CNPG's healthy phase for an hour. Check kubectl -n {{ $labels.namespace }} get cluster {{ $labels.name }} and the CNPG operator log."
-              # Hibernation stops every instance; report it once so it is
-              # never silent.
+              # Hibernation stops every instance. No Cluster in git is
+              # hibernated, so it warns: with every cluster hibernated this is
+              # the only CNPG alert.
               - alert: CNPGClusterHibernated
                 expr: max by (namespace, name) (kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation="on"})
                 labels:
-                  severity: info
+                  severity: warning
                 annotations:
                   summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.name }} is hibernated"
                   description: "{{ $labels.namespace }}/{{ $labels.name }} has the cnpg.io/hibernation annotation set to on, so its database is down and its other CNPG alerts are off."
+              # The pod-label check applies only while some cluster isn't
+              # hibernated (hibernation removes every instance pod). Clusters
+              # come from spec.instances, so one missing its info series
+              # still counts as running.
               - alert: CNPGMetricsMissing
-                expr: absent(kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_instance_role!=""})
+                expr: absent(kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_phase{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or absent(kube_cnpg_cluster_ready_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"}) or (absent(kube_pod_labels{job="kubernetes-service-endpoints", service="kube-state-metrics", label_cnpg_io_instance_role!=""}) and on () count(kube_cnpg_cluster_instances{job="kubernetes-service-endpoints", service="kube-state-metrics"} unless on (namespace, name) (kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation="on"} unless on (namespace, name) kube_cnpg_cluster_info{job="kubernetes-service-endpoints", service="kube-state-metrics", hibernation!="on"})))
                 for: 10m
                 labels:
                   severity: critical
                 annotations:
                   summary: "CNPG cluster metrics are missing"
-                  description: "A kube_cnpg_cluster_* family, or kube_pod_labels with the CNPG role labels, is absent, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost."
+                  description: "A kube_cnpg_cluster_* family is absent, or kube_pod_labels with the CNPG role labels is absent while some CNPG cluster isn't hibernated, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost. A cluster just woken from hibernation whose pods haven't come back also triggers it; check CNPGPrimaryNotReady."
               # One cluster lacks a family the others have (for example its
               # status has no phase yet), so its alerts can't fire;
               # CNPGMetricsMissing only sees families missing everywhere. The
