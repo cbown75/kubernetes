@@ -36,9 +36,6 @@ spec:
             - --path.sysfs=/host/sys
             - --path.rootfs=/host/root
             - --web.listen-address=:9100
-            # Per-server NFS stats (export, mountaddr labels), to tell holocron from
-            # sith when a node's NFS client stalls (BOW-915).
-            - --collector.mountstats
             - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
             - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$
           ports:
@@ -82,6 +79,53 @@ spec:
               readOnly: true
             - name: sys
               mountPath: /host/sys
+              readOnly: true
+            - name: root
+              mountPath: /host/root
+              mountPropagation: HostToContainer
+              readOnly: true
+        # Per-server NFS stats (export and mountaddr labels, telling holocron from
+        # sith) for BOW-915. Separate port and scrape job (node-exporter-nfs in the
+        # Prometheus HelmRelease), which filter the series and cap them with
+        # sample_limit, so the mountstats series can't break the node alerts that
+        # use port 9100. It reads its own /proc/self/mountstats, so it needs the host
+        # root with HostToContainer propagation to see the kubelet's NFS mounts.
+        - name: node-exporter-nfs
+          image: quay.io/prometheus/node-exporter:v1.13.1
+          args:
+            - --path.procfs=/host/proc
+            - --web.listen-address=:9101
+            - --web.disable-exporter-metrics
+            - --collector.disable-defaults
+            - --collector.mountstats
+          ports:
+            - containerPort: 9101
+              protocol: TCP
+              name: metrics-nfs
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 9101
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: proc
+              mountPath: /host/proc
               readOnly: true
             - name: root
               mountPath: /host/root

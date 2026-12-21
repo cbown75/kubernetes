@@ -1,0 +1,81 @@
+# promtool unit tests for NodeNfsStatsMissing (BOW-930, infrastructure.rules
+# in ../base/helmrelease.yaml). Run with rules-test.sh.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+
+tests:
+  # Healthy: every node has a target, it's up and mountstats succeeds.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x30'
+      - series: 'up{job="node-exporter-nfs", instance="a", node="a"}'
+        values: '1x30'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", instance="a", node="a", collector="mountstats"}'
+        values: '1x30'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+
+  # A failed scrape (for example a sample_limit hit) pages after 15 minutes;
+  # a shorter failure doesn't.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x40'
+      - series: 'up{job="node-exporter-nfs", instance="a", node="a"}'
+        values: '1x5 0x10 1x5 0x20'
+    alert_rule_test:
+      - {eval_time: 16m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector errors, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit allows."
+
+  # The collector errors while the scrape itself succeeds.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x30'
+      - series: 'up{job="node-exporter-nfs", instance="a", node="a"}'
+        values: '1x30'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", instance="a", node="a", collector="mountstats"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector errors, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit allows."
+
+  # A node with no node-exporter-nfs target at all; node b is fine.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x30'
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="b"}'
+        values: '1x30'
+      - series: 'up{job="node-exporter-nfs", instance="b", node="b"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector errors, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit allows."
+
+  # kube_node_info from somewhere other than kube-state-metrics in monitoring
+  # doesn't count as a node.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-pods", namespace="other", node="ghost"}'
+        values: '1x30'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: NodeNfsStatsMissing, exp_alerts: []}

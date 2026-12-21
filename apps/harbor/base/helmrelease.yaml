@@ -35,31 +35,39 @@ spec:
     cleanupOnFail: true
     force: true
     recreate: true
-  # Trivy's DB and image-layer cache go on a local emptyDir over the NFS cache
-  # PVC: the nightly trivy-db download into NFS hung the node's NFS client and
-  # failed over the CNPG instances there (BOW-915). The chart has no extra-volume
-  # value, and its volumeClaimTemplate can't change in place. Reports stay on the PVC.
+  # Trivy's cache (DB and image layers) and scan reports go on a local emptyDir
+  # at /var/trivy, outside the NFS PVC at /home/scanner/.cache: the nightly
+  # trivy-db download into NFS hung the node's NFS client and failed the probes
+  # of the CNPG instances there (BOW-915). A mount nested inside the NFS volume
+  # could be dropped from the server side, and NFS-held reports could be edited
+  # before the scanner reads them. The chart has no extra-volume value, and its
+  # volumeClaimTemplate can't change in place, so the PVC stays, unused.
+  # The patch has no target selector: kustomize fails the render, and so the
+  # HelmRelease, if no StatefulSet harbor-trivy exists, instead of skipping it.
   postRenderers:
     - kustomize:
         patches:
-          - target:
-              kind: StatefulSet
-              name: harbor-trivy
-            patch: |
+          - patch: |
               apiVersion: apps/v1
               kind: StatefulSet
               metadata:
                 name: harbor-trivy
+                namespace: harbor
               spec:
                 template:
                   spec:
                     containers:
                       - name: trivy
+                        env:
+                          - name: SCANNER_TRIVY_CACHE_DIR
+                            value: /var/trivy/cache
+                          - name: SCANNER_TRIVY_REPORTS_DIR
+                            value: /var/trivy/reports
                         volumeMounts:
-                          - name: trivy-cache
-                            mountPath: /home/scanner/.cache/trivy
+                          - name: trivy-local
+                            mountPath: /var/trivy
                     volumes:
-                      - name: trivy-cache
+                      - name: trivy-local
                         emptyDir:
                           sizeLimit: 10Gi
   values:
@@ -127,6 +135,20 @@ spec:
     # Supply-chain scanning gate (block-on-Critical is configured post-deploy per project).
     trivy:
       enabled: true
+      # The local cache starts empty after every pod restart, and Trivy's
+      # timeout covers the DB download (the 12-20 download took 16 minutes).
+      timeout: 15m0s
+      # The chart's defaults plus ephemeral-storage for the local cache:
+      # db 1.8G and fanal 123M measured 2026-12-21, java-db when first needed.
+      resources:
+        requests:
+          cpu: 200m
+          memory: 512Mi
+          ephemeral-storage: 4Gi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+          ephemeral-storage: 12Gi
 
     persistence:
       enabled: true

@@ -40,6 +40,46 @@ spec:
       enabled: false
     prometheus-pushgateway:
       enabled: false
+    # node-exporter's mountstats container (port 9101, BOW-930). The kept series
+    # come to about 125 per NFS mount; sample_limit fails only this job's scrape
+    # (NodeNfsStatsMissing) if pods mount far more NFS volumes than today's
+    # 23 on the busiest node. PVs on one share report that share's totals, so
+    # aggregate with max by (node, mountaddr, share), not sum.
+    extraScrapeConfigs: |
+      - job_name: node-exporter-nfs
+        scrape_interval: 1m
+        sample_limit: 6000
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [monitoring]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_number]
+            regex: prometheus-node-exporter;9101
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: instance
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: node_mountstats_nfs_(mountpoint_info|event_.+)
+            action: drop
+          - source_labels: [operation]
+            regex: GETATTR|READ|WRITE|COMMIT|LOCK|LOCKU|OPEN|OPEN_NOATTR|CLOSE|SETATTR|LOOKUP|ACCESS|SEQUENCE
+            target_label: __tmp_keep_op
+            replacement: "1"
+          - source_labels: [__name__, __tmp_keep_op]
+            regex: node_mountstats_nfs_operations_.+;
+            action: drop
+          - regex: __tmp_keep_op
+            action: labeldrop
+          - source_labels: [export]
+            regex: '[^:]+:(/[^/]+/[^/]+).*'
+            target_label: share
     server:
       image:
         repository: prom/prometheus
@@ -50,12 +90,11 @@ spec:
       resources:
         limits:
           cpu: 2000m
-          # Peaked at 3.8Gi under 4Gi before node-exporter's mountstats
-          # collector added about 45k series (BOW-930).
+          # The working set peaked at 3.8Gi under the old 4Gi limit (BOW-930).
           memory: 6Gi
         requests:
           cpu: 1000m
-          memory: 2Gi
+          memory: 4Gi
       # Storage will be patched by overlay
       persistentVolume:
         enabled: true
@@ -201,6 +240,20 @@ spec:
                 annotations:
                   summary: "NFS requests timed out on {{ $labels.node }}"
                   description: '{{ $labels.node }} resent about {{ printf "%.0f" $value }} NFS requests in the last 10 minutes after they went unanswered past the mount timeout. Check NodeNetworkStorageStall, and the NAS logs for that time.'
+              # Per-server NFS stats (node-exporter-nfs job, BOW-930) are down
+              # on a node: the scrape fails (including a sample_limit hit), the
+              # mountstats collector errors, or a node has no target at all.
+              - alert: NodeNfsStatsMissing
+                expr: >-
+                  (max by (node) (up{job="node-exporter-nfs"}) == 0)
+                  or (max by (node) (node_scrape_collector_success{job="node-exporter-nfs", collector="mountstats"}) == 0)
+                  or (max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) unless on (node) max by (node) (up{job="node-exporter-nfs"}))
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "Per-server NFS stats missing on {{ $labels.node }}"
+                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector errors, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit allows."
               # NFS stall onset, recorded with the node's pre-stall NFS baseline
               # as its value: iowait and blocked tasks are high and the node's
               # NFS request rate is below a fifth of its median over the half
