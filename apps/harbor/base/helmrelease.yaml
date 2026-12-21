@@ -63,6 +63,8 @@ spec:
                             value: /var/trivy/cache
                           - name: SCANNER_TRIVY_REPORTS_DIR
                             value: /var/trivy/reports
+                          - name: TMPDIR
+                            value: /var/trivy
                         volumeMounts:
                           - name: trivy-local
                             mountPath: /var/trivy
@@ -136,10 +138,12 @@ spec:
     trivy:
       enabled: true
       # The local cache starts empty after every pod restart, and Trivy's
-      # timeout covers the DB download (the 12-20 download took 16 minutes).
-      timeout: 15m0s
+      # timeout covers the DB download (16 minutes on 12-20, during an NFS
+      # stall). It applies to every scan, so a hung scan holds the queue as long.
+      timeout: 20m0s
       # The chart's defaults plus ephemeral-storage for the local cache:
-      # db 1.8G and fanal 123M measured 2026-12-21, java-db when first needed.
+      # db 1.8G and fanal 123M measured 2026-12-21; java-db unmeasured. The
+      # limit leaves 4Gi over the emptyDir's 10Gi for the writable layer and logs.
       resources:
         requests:
           cpu: 200m
@@ -148,7 +152,7 @@ spec:
         limits:
           cpu: "1"
           memory: 1Gi
-          ephemeral-storage: 12Gi
+          ephemeral-storage: 14Gi
 
     persistence:
       enabled: true
