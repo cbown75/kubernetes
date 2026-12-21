@@ -101,15 +101,25 @@ spec:
             regex: '.*?:(/(?:[^/]+(?:/[^/]+)?)?).*'
             target_label: share
           # Cap pod-controlled values (inline nfs: volumes) below
-          # label_value_length_limit, which would fail the whole scrape.
+          # label_value_length_limit, which counts bytes and would fail the
+          # whole scrape: 120 characters is at most 480 bytes. A truncated
+          # export keeps a hash of the full value, so two long exports with
+          # the same first 120 characters stay separate series.
           - source_labels: [export]
-            regex: '(.{0,200}).*'
+            modulus: 4294967296
+            target_label: __tmp_export_hash
+            action: hashmod
+          - source_labels: [export, __tmp_export_hash]
+            regex: '(.{120}).+;(.*)'
+            replacement: '${1}~${2}'
             target_label: export
+          - regex: __tmp_export_hash
+            action: labeldrop
           - source_labels: [server]
-            regex: '(.{0,200}).*'
+            regex: '(.{0,120}).*'
             target_label: server
           - source_labels: [share]
-            regex: '(.{0,200}).*'
+            regex: '(.{0,120}).*'
             target_label: share
     server:
       image:
@@ -278,14 +288,20 @@ spec:
               #   recur within 5 scrapes (20% loss or more), and an outage that
               #   ended resets. A real 0 keeps min_over_time below 1 whatever is
               #   injected beside it (1s, NaN, huge or negative values).
-              # - the collector reports nothing, the node has no target, or a
-              #   known node has NFS traffic but no mountstats series. NFSv4.1
-              #   mounts renew their lease about every minute, so a node with
-              #   mounts always shows traffic; a node whose last mount went
-              #   away drops out within 10m, under the 15m `for`. Assumes every
-              #   NFS mount is the kubelet's, visible to the exporter.
-              # So injected samples (honor_labels, remote write) can't hide a
-              # failing scrape or collector; a forged series can still hide the
+              # - the collector reports nothing, the node has no target, or it
+              #   has NFS traffic but no mountstats series. NFSv4.1 mounts renew
+              #   their lease about every minute, so a node with mounts always
+              #   shows traffic; a node whose last mount went away drops out
+              #   within 10m, under the 15m `for`. Assumes every NFS mount is the
+              #   kubelet's, visible to the exporter; a pod that keeps failing to
+              #   mount NFS also matches. The node running csi-nfs-controller is
+              #   skipped here: it mounts shares inside its own container to
+              #   create and delete volumes.
+              # Only nodes kube-state-metrics reports can fire. Injected samples
+              # (honor_labels, remote write) beside a real 0 can't hide a
+              # failing scrape or collector, but a forged series with exactly
+              # the real labels and later timestamps makes Prometheus drop the
+              # real samples as out of order, and a forged series can hide the
               # presence checks (BOW-920, BOW-932). Skipped while the node's main
               # node-exporter is down or the node isn't Ready (clean shutdowns
               # remove both targets), which NodeDown and KubeNodeNotReady cover.
@@ -297,10 +313,12 @@ spec:
                     or (max by (node) (up{job="node-exporter-nfs", namespace="monitoring"}) unless on (node) node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"})
                     or (max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) unless on (node) up{job="node-exporter-nfs", namespace="monitoring"})
                     or (
-                      ((sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[10m])) > 0) and on (node) max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}))
+                      sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[10m]) > 0)
                       unless on (node) node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring"}
+                      unless on (node) kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", pod=~"csi-nfs-controller-.+"}
                     )
                   )
+                  and on (node) max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})
                   unless on (node) (
                     (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 0)
                     and on (node) (min by (node) (min_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 0)
@@ -314,7 +332,7 @@ spec:
                   severity: warning
                 annotations:
                   summary: "Per-server NFS stats missing on {{ $labels.node }}"
-                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
               # The node-exporter-nfs scrape nears its sample_limit (10000 in
               # extraScrapeConfigs); at the limit the node loses all its
               # per-server NFS stats.
