@@ -50,7 +50,9 @@ spec:
       resources:
         limits:
           cpu: 2000m
-          memory: 4Gi
+          # Peaked at 3.8Gi under 4Gi before node-exporter's mountstats
+          # collector added about 45k series (BOW-930).
+          memory: 6Gi
         requests:
           cpu: 1000m
           memory: 2Gi

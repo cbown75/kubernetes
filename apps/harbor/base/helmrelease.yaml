@@ -35,6 +35,33 @@ spec:
     cleanupOnFail: true
     force: true
     recreate: true
+  # Trivy's DB and image-layer cache go on a local emptyDir over the NFS cache
+  # PVC: the nightly trivy-db download into NFS hung the node's NFS client and
+  # failed over the CNPG instances there (BOW-915). The chart has no extra-volume
+  # value, and its volumeClaimTemplate can't change in place. Reports stay on the PVC.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: StatefulSet
+              name: harbor-trivy
+            patch: |
+              apiVersion: apps/v1
+              kind: StatefulSet
+              metadata:
+                name: harbor-trivy
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: trivy
+                        volumeMounts:
+                          - name: trivy-cache
+                            mountPath: /home/scanner/.cache/trivy
+                    volumes:
+                      - name: trivy-cache
+                        emptyDir:
+                          sizeLimit: 10Gi
   values:
     externalURL: https://registry.home.cwbtech.net
 
