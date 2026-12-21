@@ -2,6 +2,7 @@
 # (BOW-930, infrastructure.rules in ../base/helmrelease.yaml). Run with
 # rules-test.sh. Series carry the node-exporter-nfs job's target labels; a
 # failed scrape is modelled as up 0 with the target's other series stale.
+# "Colliding" forged samples share the real series' labels.
 rule_files:
   - alerting_rules.yml
 evaluation_interval: 1m
@@ -46,8 +47,8 @@ tests:
     alert_rule_test:
       - {eval_time: 40m, alertname: NodeNfsStatsMissing, exp_alerts: []}
 
-  # The scrape fails from minute 5 (up 0, target series stale): pending from
-  # minute 5, not firing at 18m, firing at 21m.
+  # The scrape fails from minute 5 (up 0, target series stale): not firing at
+  # 18m, firing at 21m.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -72,7 +73,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # A 5-minute outage that has recovered never fires.
   - interval: 1m
@@ -120,7 +121,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # The collector fails while the scrape succeeds.
   - interval: 1m
@@ -146,7 +147,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # The collector fails every other scrape.
   - interval: 1m
@@ -172,7 +173,28 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # A 5-minute collector failure that has recovered never fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x120'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '1x9 0x4 1x105'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x120'
+    alert_rule_test:
+      - {eval_time: 16m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}
 
   # The collector series is absent while the scrape succeeds (collector not enabled).
   - interval: 1m
@@ -196,7 +218,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # A node with no node-exporter-nfs target and no NFS traffic; node b is fine.
   - interval: 1m
@@ -230,7 +252,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # NFS traffic on the node but no mountstats series (mounts not visible to the container).
   - interval: 1m
@@ -254,31 +276,63 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
-  # NFS traffic in hourly bursts and no mountstats series still fires.
+  # The node's last NFS mount goes away at minute 10 (drain): traffic and
+  # mountstats series stop together, no alert.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
-        values: '1x180'
+        values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
-        values: '1x180'
+        values: '1x120'
       - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '1x180'
+        values: '1x120'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '0 100x59 200x60 300x59'
+        values: '0+600x10 6000x109'
       - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
-        values: '1x180'
+        values: '1x120'
       - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
-        values: '1x180'
+        values: '1x120'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x10 stale'
     alert_rule_test:
-      - eval_time: 90m
-        alertname: NodeNfsStatsMissing
-        exp_alerts:
-          - exp_labels: {severity: warning, node: a}
-            exp_annotations:
-              summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+      - {eval_time: 25m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - {eval_time: 40m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - {eval_time: 70m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+
+  # A one-off NFS burst on a node with no mounts doesn't fire.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x9 34x110'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x120'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '1x120'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - {eval_time: 40m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+
+  # NFS traffic from a node kube-state-metrics doesn't know doesn't fire.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="ghost"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="ghost"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="ghost", node="ghost", pod="ne-ghost"}'
+        values: '1x120'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="ghost", node="ghost", pod="ne-ghost", collector="mountstats"}'
+        values: '1x120'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}
 
   # Forged up=1, collector_success=1 and mountstats series with an extra label
   # don't hide a failing scrape.
@@ -307,7 +361,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # A forged collector_success=1 with an extra label doesn't hide a real collector failure.
   - interval: 1m
@@ -335,10 +389,10 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
-  # Forged samples that collide with the real series (same labels) don't hide a
-  # failing scrape: the main exporter's up alternates 1/0 and the nfs up is 0.
+  # Forged 1 samples colliding with a failing scrape's up series (same
+  # labels), with forged collector and mountstats series, don't hide it.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -346,11 +400,15 @@ tests:
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
         values: '1x120'
       - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0'
+        values: '1x120'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
         values: '0+600x120'
       - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
-        values: '0x120'
+        values: '0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", collector="mountstats"}'
+        values: '1x120'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x120'
     alert_rule_test:
       - eval_time: 40m
         alertname: NodeNfsStatsMissing
@@ -358,9 +416,118 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+      - eval_time: 70m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
-  # ...nor a failing collector whose series alternates 0/1 with forged 1s.
+  # Forged -1 samples colliding with a failing scrape's up series (same
+  # labels), with forged collector and mountstats series, don't hide it.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", collector="mountstats"}'
+        values: '1x120'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+      - eval_time: 70m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # Forged NaN samples colliding with a failing scrape's up series (same
+  # labels), with forged collector and mountstats series, don't hide it.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", collector="mountstats"}'
+        values: '1x120'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+      - eval_time: 70m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # Forged 1e6 samples colliding with a failing scrape's up series (same
+  # labels), with forged collector and mountstats series, don't hide it.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1e6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1e6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1e6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1e6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1e6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1e6 0 0 0 0 0 0'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", collector="mountstats"}'
+        values: '1x120'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", source="forged", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+      - eval_time: 70m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # Forged 1s colliding with a failing collector's series don't hide it.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -384,7 +551,102 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # Forged NaN samples colliding with a failing collector's series don't hide it.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x120'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 NaN 0 0 0 0 0 0'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # Forged 0s colliding with the main exporter's up don't suppress the alert
+  # for a failing nfs scrape.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # Forged -1s colliding with a down main exporter's up don't keep the alert
+  # suppressed: the values aren't sane, so it fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1 0 0 -1'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+
+  # A forged Ready=0 sample colliding with the real Ready series doesn't
+  # suppress the alert for a node whose nfs scrape is failing.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
 
   # The node's main node-exporter is down: NodeDown covers it.
   - interval: 1m
@@ -421,6 +683,27 @@ tests:
         values: '0+60x4 stale'
     alert_rule_test:
       - {eval_time: 40m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+
+  # A deleted node: every series for it stops at minute 5.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x4 stale'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x4 stale'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x4 stale'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x4 stale'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x4 stale'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '1x4 stale'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x4 stale'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - {eval_time: 60m, alertname: NodeNfsStatsMissing, exp_alerts: []}
 
   # A DaemonSet pod replacement whose first scrape fails doesn't fire.
   - interval: 1m
@@ -473,7 +756,7 @@ tests:
           - exp_labels: {severity: warning, node: a}
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
       - {eval_time: 40m, alertname: NodeNfsStatsMissing, exp_alerts: []}
 
   # NodeNfsStatsNearLimit fires above 7500 samples for 30m, not at 7000.
@@ -521,59 +804,6 @@ tests:
               summary: "Per-server NFS stats near their sample limit on a"
               description: "a reports 8000 NFS samples per scrape, close to the node-exporter-nfs sample_limit of 10000. Above it the scrape fails and the node loses its per-server NFS stats. Raise sample_limit (and this threshold) in the Prometheus HelmRelease, or drop more NFS operations there."
 
-  # kube_node_info from anything other than kube-state-metrics in monitoring
-  # doesn't count as a node, so a node with no target isn't invented.
-  - interval: 1m
-    input_series:
-      - series: 'kube_node_info{job="kubernetes-pods", namespace="other", node="ghost"}'
-        values: '1x120'
-    alert_rule_test:
-      - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}
-
-  # A 5-minute collector failure that has recovered never fires.
-  - interval: 1m
-    input_series:
-      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
-        values: '1x120'
-      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
-        values: '1x120'
-      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '1x120'
-      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '0+600x120'
-      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
-        values: '1x120'
-      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
-        values: '1x9 0x4 1x105'
-      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", export="holocron:/volume1/k/pvc-1"}'
-        values: '0+60x120'
-    alert_rule_test:
-      - {eval_time: 16m, alertname: NodeNfsStatsMissing, exp_alerts: []}
-      - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}
-
-  # A forged Ready=0 sample colliding with the real Ready series doesn't
-  # suppress the alert for a node whose nfs scrape is failing.
-  - interval: 1m
-    input_series:
-      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
-        values: '1x120'
-      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
-        values: '1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0'
-      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '1x120'
-      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
-        values: '0+600x120'
-      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
-        values: '0x120'
-    alert_rule_test:
-      - eval_time: 40m
-        alertname: NodeNfsStatsMissing
-        exp_alerts:
-          - exp_labels: {severity: warning, node: a}
-            exp_annotations:
-              summary: "Per-server NFS stats missing on a"
-              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
-
   # Forged low sample counts colliding with the real series don't hide a
   # node near the limit.
   - interval: 1m
@@ -602,3 +832,12 @@ tests:
             exp_annotations:
               summary: "Per-server NFS stats near their sample limit on a"
               description: "a reports 8000 NFS samples per scrape, close to the node-exporter-nfs sample_limit of 10000. Above it the scrape fails and the node loses its per-server NFS stats. Raise sample_limit (and this threshold) in the Prometheus HelmRelease, or drop more NFS operations there."
+
+  # kube_node_info from anything other than kube-state-metrics in monitoring
+  # doesn't count as a node, so a node with no target isn't invented.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-pods", namespace="other", node="ghost"}'
+        values: '1x120'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}

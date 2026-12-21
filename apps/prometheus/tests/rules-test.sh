@@ -21,7 +21,7 @@ trap 'rm -rf "$WORK"' EXIT
 # promtool runs as uid 65534, which needs to read the bind mount on Linux.
 chmod 755 "$WORK"
 yq '.spec.values.serverFiles."alerting_rules.yml"' "$HR" > "$WORK/alerting_rules.yml"
-SCRAPE=$(yq -e '.spec.values.extraScrapeConfigs' "$HR") && grep -q 'job_name: node-exporter-nfs$' <<<"$SCRAPE" \
+SCRAPE=$(yq -e '.spec.values.extraScrapeConfigs' "$HR") && yq -e '.spec.values.extraScrapeConfigs | from_yaml | .[] | select(.job_name == "node-exporter-nfs")' "$HR" >/dev/null \
   || { echo "SETUP FAILED: extraScrapeConfigs has no node-exporter-nfs job"; exit 1; }
 { echo 'scrape_configs:'; sed 's/^/  /' <<<"$SCRAPE"; } > "$WORK/prometheus.yml"
 cp "$DIR"/*.test.yml "$WORK/"

@@ -100,6 +100,17 @@ spec:
           - source_labels: [export]
             regex: '.*?:(/(?:[^/]+(?:/[^/]+)?)?).*'
             target_label: share
+          # Cap pod-controlled values (inline nfs: volumes) below
+          # label_value_length_limit, which would fail the whole scrape.
+          - source_labels: [export]
+            regex: '(.{0,200}).*'
+            target_label: export
+          - source_labels: [server]
+            regex: '(.{0,200}).*'
+            target_label: server
+          - source_labels: [share]
+            regex: '(.{0,200}).*'
+            target_label: share
     server:
       image:
         repository: prom/prometheus
@@ -262,41 +273,48 @@ spec:
                   description: '{{ $labels.node }} resent about {{ printf "%.0f" $value }} NFS requests in the last 10 minutes after they went unanswered past the mount timeout. Check NodeNetworkStorageStall, and the NAS logs for that time.'
               # Per-server NFS stats (node-exporter-nfs job, BOW-930) are
               # missing on a node:
-              # - its scrape or mountstats collector fails: under 90% healthy
-              #   over 30m and still failing in the last 5m, so sustained and
-              #   intermittent failures fire and an outage that has ended resets;
-              # - the collector reports nothing, the node has no target, or the
-              #   node had NFS traffic in the last hour but has no mountstats
-              #   series (assumes all NFS mounts are kubelet's, visible to it).
-              # Range functions with min by (node) mean injected samples
-              # (honor_labels, remote write) can't hide a failing scrape or
-              # collector; a forged series can still hide the presence checks
-              # (BOW-920, BOW-932). Skipped while the node's main node-exporter
-              # is down or the node isn't Ready (clean shutdowns remove both
-              # targets), which NodeDown and KubeNodeNotReady cover.
+              # - its scrape or mountstats collector has failed within every 5m
+              #   for 15m: sustained failures fire, intermittent ones while they
+              #   recur within 5 scrapes (20% loss or more), and an outage that
+              #   ended resets. A real 0 keeps min_over_time below 1 whatever is
+              #   injected beside it (1s, NaN, huge or negative values).
+              # - the collector reports nothing, the node has no target, or a
+              #   known node has NFS traffic but no mountstats series. NFSv4.1
+              #   mounts renew their lease about every minute, so a node with
+              #   mounts always shows traffic; a node whose last mount went
+              #   away drops out within 10m, under the 15m `for`. Assumes every
+              #   NFS mount is the kubelet's, visible to the exporter.
+              # So injected samples (honor_labels, remote write) can't hide a
+              # failing scrape or collector; a forged series can still hide the
+              # presence checks (BOW-920, BOW-932). Skipped while the node's main
+              # node-exporter is down or the node isn't Ready (clean shutdowns
+              # remove both targets), which NodeDown and KubeNodeNotReady cover.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
-                    (
-                      (min by (node) (avg_over_time(up{job="node-exporter-nfs", namespace="monitoring"}[30m])) < 0.9)
-                      and on (node) (min by (node) (min_over_time(up{job="node-exporter-nfs", namespace="monitoring"}[5m])) == 0)
-                    )
-                    or (
-                      (min by (node) (avg_over_time(node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"}[30m])) < 0.9)
-                      and on (node) (min by (node) (min_over_time(node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"}[5m])) == 0)
-                    )
+                    (min by (node) (min_over_time(up{job="node-exporter-nfs", namespace="monitoring"}[5m])) < 1)
+                    or (min by (node) (min_over_time(node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"}[5m])) < 1)
                     or (max by (node) (up{job="node-exporter-nfs", namespace="monitoring"}) unless on (node) node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"})
                     or (max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) unless on (node) up{job="node-exporter-nfs", namespace="monitoring"})
-                    or ((sum by (node) (increase(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[1h])) > 0) unless on (node) node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring"})
+                    or (
+                      ((sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[10m])) > 0) and on (node) max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}))
+                      unless on (node) node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring"}
+                    )
                   )
-                  unless on (node) (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 0)
-                  unless on (node) (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
+                  unless on (node) (
+                    (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 0)
+                    and on (node) (min by (node) (min_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 0)
+                  )
+                  unless on (node) (
+                    (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
+                    and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) >= 0)
+                  )
                 for: 15m
                 labels:
                   severity: warning
                 annotations:
                   summary: "Per-server NFS stats missing on {{ $labels.node }}"
-                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or sees no NFS mounts, or the node has no target, so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
+                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts), so a storage stall there can't be traced to holocron or sith. If prometheus_target_scrapes_exceeded_sample_limit_total is rising, the node mounts more NFS volumes than the job's sample_limit (10000) allows."
               # The node-exporter-nfs scrape nears its sample_limit (10000 in
               # extraScrapeConfigs); at the limit the node loses all its
               # per-server NFS stats.
