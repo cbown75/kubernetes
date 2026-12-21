@@ -36,7 +36,8 @@ spec:
     force: true
     recreate: true
   # Trivy's cache (DB and image layers) and scan reports go on a local emptyDir
-  # at /var/trivy, outside the NFS PVC at /home/scanner/.cache: the nightly
+  # at /var/trivy instead of the chart's NFS PVC (volumeClaimTemplate `data`,
+  # which stays but is no longer mounted): the nightly
   # trivy-db download into NFS hung the node's NFS client and failed the probes
   # of the CNPG instances there (BOW-915). A mount nested inside the NFS volume
   # could be dropped from the server side, and NFS-held reports could be edited
@@ -44,14 +45,30 @@ spec:
   # volumeClaimTemplate can't change in place, so the PVC stays but the patch
   # removes its mount: the kubelet doesn't mount a volume no container uses, so
   # a Trivy restart doesn't wait on NFS.
-  # The patch has no target selector: kustomize fails the render, and so the
-  # HelmRelease, if no StatefulSet harbor-trivy exists, instead of skipping it.
+  # The strategic merge patch has no target selector: kustomize fails the
+  # render, and so the HelmRelease, if no StatefulSet harbor-trivy exists,
+  # instead of skipping it. The JSON6902 test before it fails the render if
+  # the chart's NFS mount moves, which the mount delete would silently miss.
   # Temp files (TMPDIR) get their own emptyDir: a scan killed by the timeout
   # or OOM leaves its trivy-* dir behind until the pod restarts, and leftovers
   # over 4Gi evict the pod without pushing the cache over its own limit.
   postRenderers:
     - kustomize:
         patches:
+          - target:
+              kind: StatefulSet
+              name: harbor-trivy
+            patch: |
+              - op: test
+                path: /spec/template/spec/containers/0/name
+                value: trivy
+              - op: test
+                path: /spec/template/spec/containers/0/volumeMounts/0
+                value:
+                  name: data
+                  mountPath: /home/scanner/.cache
+                  subPath: null
+                  readOnly: false
           - patch: |
               apiVersion: apps/v1
               kind: StatefulSet
@@ -69,6 +86,8 @@ spec:
                           - name: SCANNER_TRIVY_REPORTS_DIR
                             value: /var/trivy/reports
                           - name: TMPDIR
+                            value: /var/trivy-tmp
+                          - name: XDG_CACHE_HOME
                             value: /var/trivy-tmp
                         volumeMounts:
                           - mountPath: /home/scanner/.cache

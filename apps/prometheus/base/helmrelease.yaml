@@ -103,10 +103,11 @@ spec:
           # Cap pod-controlled values (inline nfs: volumes) below
           # label_value_length_limit, which counts bytes and would fail the
           # whole scrape: 120 characters is at most 480 bytes, 501 with the
-          # hash suffix. A truncated export keeps a 64-bit hash of the full
-          # value, so two long exports with the same first 120 characters
-          # stay separate series; long server or share values can still
-          # merge when aggregated.
+          # hash suffix. A truncated export keeps a 64-bit hash (MD5-based)
+          # of the full value, so two long exports with the same first 120
+          # characters stay separate series unless crafted to collide; the
+          # inline-NFS admission policy (BOW-932) is the real control. Long
+          # server or share values can still merge when aggregated.
           - source_labels: [export]
             modulus: 18446744073709551615
             target_label: __tmp_export_hash
@@ -298,11 +299,12 @@ spec:
               #   kubelet's, visible to the exporter; a pod that keeps failing to
               #   mount NFS also matches. A control-plane node where
               #   csi-nfs-controller is Running is skipped here: it mounts shares
-              #   inside its own container to create and delete volumes. The
-              #   controller isn't pinned, so on a worker the branch still runs.
-              # Only nodes with a kube_node_info series in the last 15m can fire
-              # (one missed kube-state-metrics scrape doesn't reset `for`), but
-              # an honor_labels target can forge one (BOW-920). Injected samples
+              #   inside its own container to create and delete volumes, so this
+              #   branch is off for that node (kashyyyk today). The controller
+              #   isn't pinned, so on a worker the branch still runs.
+              # Only nodes with a kube_node_info series in the last 5m can fire,
+              # and a missed kube-state-metrics scrape doesn't reset `for`; an
+              # honor_labels target can forge one (BOW-920). Injected samples
               # (honor_labels, remote write) beside a real 0 can't hide a
               # failing scrape or collector, but a forged series with exactly
               # the real labels and later timestamps makes Prometheus drop the
@@ -316,7 +318,7 @@ spec:
                     (min by (node) (min_over_time(up{job="node-exporter-nfs", namespace="monitoring"}[5m])) < 1)
                     or (min by (node) (min_over_time(node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"}[5m])) < 1)
                     or (max by (node) (up{job="node-exporter-nfs", namespace="monitoring"}) unless on (node) node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"})
-                    or (max by (node) (kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) unless on (node) up{job="node-exporter-nfs", namespace="monitoring"})
+                    or (max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m])) unless on (node) up{job="node-exporter-nfs", namespace="monitoring"})
                     or (
                       sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[10m]) > 0)
                       unless on (node) node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring"}
@@ -327,7 +329,7 @@ spec:
                       )
                     )
                   )
-                  and on (node) max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[15m]))
+                  and on (node) max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m]))
                   unless on (node) (
                     (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 0)
                     and on (node) (min by (node) (min_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 0)
@@ -348,7 +350,7 @@ spec:
               - alert: NodeNfsStatsNearLimit
                 expr: >-
                   (max by (node) (max_over_time(scrape_samples_post_metric_relabeling{job="node-exporter-nfs", namespace="monitoring"}[10m])) > 7500)
-                  and on (node) max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[15m]))
+                  and on (node) max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m]))
                 for: 30m
                 labels:
                   severity: warning
@@ -991,7 +993,7 @@ spec:
                   severity: critical
                 annotations:
                   summary: "kube-state-metrics is down or not being scraped"
-                  description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady, NodeNfsStatsMissing and the storage alerts built on it can't fire."
+                  description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady, NodeNfsStatsMissing, NodeNfsStatsNearLimit and the storage alerts built on it can't fire."
           - name: certmanager.rules
             rules:
               # Certificate stuck renewing — scheduled renewal overdue >7d (silent until expiry)
