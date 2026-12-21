@@ -867,9 +867,10 @@ tests:
       - {eval_time: 20m, alertname: NodeNfsStatsMissing, exp_alerts: []}
       - {eval_time: 30m, alertname: NodeNfsStatsMissing, exp_alerts: []}
 
-  # Steady NFS traffic with no mountstats series on the node running
-  # csi-nfs-controller (a long volume delete) doesn't fire; on another node
-  # it does.
+  # Steady NFS traffic with no mountstats series on a control-plane node
+  # where csi-nfs-controller is Running (a long volume delete) doesn't fire.
+  # On b it fires: b runs csi-nfs-node, a csi-nfs-controller pod in another
+  # namespace, and nothing matching the skip.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -886,6 +887,10 @@ tests:
         values: '1x120'
       - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="a", pod="csi-nfs-controller-675798799c-khkpb"}'
         values: '1x120'
+      - series: 'kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="talos-worker-coruscant", pod="csi-nfs-controller-675798799c-khkpb", phase="Running"}'
+        values: '1x120'
+      - series: 'kube_node_role{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", role="control-plane"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="b"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="b", condition="Ready", status="true"}'
@@ -898,6 +903,14 @@ tests:
         values: '1x120'
       - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="b", node="b", pod="ne-b", collector="mountstats"}'
         values: '1x120'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="b", pod="csi-nfs-node-x8k2p"}'
+        values: '1x120'
+      - series: 'kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="talos-worker-coruscant", pod="csi-nfs-node-x8k2p", phase="Running"}'
+        values: '1x120'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="default", node="b", pod="csi-nfs-controller-5d4f8b9c7-zz9qx"}'
+        values: '1x120'
+      - series: 'kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="default", node="talos-worker-coruscant", pod="csi-nfs-controller-5d4f8b9c7-zz9qx", phase="Running"}'
+        values: '1x120'
     alert_rule_test:
       - eval_time: 30m
         alertname: NodeNfsStatsMissing
@@ -906,6 +919,67 @@ tests:
             exp_annotations:
               summary: "Per-server NFS stats missing on b"
               description: "The node-exporter-nfs scrape of b is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # csi-nfs-controller Running on a worker doesn't hide that worker's
+  # missing mountstats series (the controller isn't pinned).
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x120'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '1x120'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="a", pod="csi-nfs-controller-675798799c-khkpb"}'
+        values: '1x120'
+      - series: 'kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="talos-worker-coruscant", pod="csi-nfs-controller-675798799c-khkpb", phase="Running"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # A Failed csi-nfs-controller pod object left on a control-plane node
+  # doesn't keep the skip on.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x120'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x120'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '1x120'
+      - series: 'kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="a", pod="csi-nfs-controller-cf4599c65-wfpcn"}'
+        values: '1x120'
+      - series: 'kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", node="talos-worker-coruscant", pod="csi-nfs-controller-cf4599c65-wfpcn", phase="Failed"}'
+        values: '1x120'
+      - series: 'kube_node_role{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", role="control-plane"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
 
   # A forged failing series for a node kube-state-metrics doesn't report
   # doesn't fire (its name would land in the alert text).
@@ -944,3 +1018,38 @@ tests:
             exp_annotations:
               summary: "Per-server NFS stats missing on a"
               description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # One missed kube-state-metrics scrape (kube_node_info stale for a
+  # minute) doesn't reset a pending alert for a failing scrape.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x14 stale 1x105'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x120'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x120'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0+600x120'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '1x4 0x115'
+      - series: 'node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", collector="mountstats"}'
+        values: '1x4 stale'
+      - series: 'node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a", export="holocron:/volume1/k/pvc-1"}'
+        values: '0+60x4 stale'
+    alert_rule_test:
+      - eval_time: 21m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # NodeNfsStatsNearLimit ignores a node kube-state-metrics doesn't report.
+  - interval: 1m
+    input_series:
+      - series: 'scrape_samples_post_metric_relabeling{job="node-exporter-nfs", namespace="monitoring", instance="<@here> evil", node="<@here> evil", pod="ne-<@here> evil"}'
+        values: '9000x120'
+    alert_rule_test:
+      - {eval_time: 45m, alertname: NodeNfsStatsNearLimit, exp_alerts: []}

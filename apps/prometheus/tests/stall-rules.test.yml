@@ -490,7 +490,7 @@ tests:
           - exp_labels: {severity: critical}
             exp_annotations:
               summary: "kube-state-metrics is down or not being scraped"
-              description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady and the storage alerts built on it can't fire."
+              description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady, NodeNfsStatsMissing and the storage alerts built on it can't fire."
 
   # A kubelet that stops reporting Ready pages after 2 minutes. A node
   # cordoned in the last 2 hours doesn't, even when kube-state-metrics was

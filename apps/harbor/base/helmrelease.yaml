@@ -41,7 +41,9 @@ spec:
   # of the CNPG instances there (BOW-915). A mount nested inside the NFS volume
   # could be dropped from the server side, and NFS-held reports could be edited
   # before the scanner reads them. The chart has no extra-volume value, and its
-  # volumeClaimTemplate can't change in place, so the PVC stays, unused.
+  # volumeClaimTemplate can't change in place, so the PVC stays but the patch
+  # removes its mount: the kubelet doesn't mount a volume no container uses, so
+  # a Trivy restart doesn't wait on NFS.
   # The patch has no target selector: kustomize fails the render, and so the
   # HelmRelease, if no StatefulSet harbor-trivy exists, instead of skipping it.
   # Temp files (TMPDIR) get their own emptyDir: a scan killed by the timeout
@@ -69,6 +71,8 @@ spec:
                           - name: TMPDIR
                             value: /var/trivy-tmp
                         volumeMounts:
+                          - mountPath: /home/scanner/.cache
+                            $patch: delete
                           - name: trivy-local
                             mountPath: /var/trivy
                           - name: trivy-tmp
