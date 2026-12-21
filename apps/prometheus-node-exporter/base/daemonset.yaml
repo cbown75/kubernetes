@@ -90,8 +90,9 @@ spec:
         # sample_limit, so the mountstats series can't break the node alerts that
         # use port 9100. It reads its own /proc/self/mountstats, so it needs the host
         # root with HostToContainer propagation to see the kubelet's NFS mounts.
-        # No readiness probe, so it can't make the pod NotReady. Keep 9101 out of
-        # the Service: a ServiceMonitor scrape would skip the job's filters.
+        # No readiness probe, but a crash-looping container still makes the pod
+        # NotReady (PodNotReady) and holds up DaemonSet rollouts. Keep 9101 out
+        # of the Service: a ServiceMonitor scrape would skip the job's filters.
         - name: node-exporter-nfs
           image: quay.io/prometheus/node-exporter:v1.13.1
           args:

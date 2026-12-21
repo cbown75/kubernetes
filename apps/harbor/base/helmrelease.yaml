@@ -44,6 +44,9 @@ spec:
   # volumeClaimTemplate can't change in place, so the PVC stays, unused.
   # The patch has no target selector: kustomize fails the render, and so the
   # HelmRelease, if no StatefulSet harbor-trivy exists, instead of skipping it.
+  # Temp files (TMPDIR) get their own emptyDir: a scan killed by the timeout
+  # or OOM leaves its trivy-* dir behind until the pod restarts, and leftovers
+  # over 4Gi evict the pod without pushing the cache over its own limit.
   postRenderers:
     - kustomize:
         patches:
@@ -64,14 +67,19 @@ spec:
                           - name: SCANNER_TRIVY_REPORTS_DIR
                             value: /var/trivy/reports
                           - name: TMPDIR
-                            value: /var/trivy
+                            value: /var/trivy-tmp
                         volumeMounts:
                           - name: trivy-local
                             mountPath: /var/trivy
+                          - name: trivy-tmp
+                            mountPath: /var/trivy-tmp
                     volumes:
                       - name: trivy-local
                         emptyDir:
                           sizeLimit: 10Gi
+                      - name: trivy-tmp
+                        emptyDir:
+                          sizeLimit: 4Gi
   values:
     externalURL: https://registry.home.cwbtech.net
 
@@ -143,7 +151,8 @@ spec:
       timeout: 20m0s
       # The chart's defaults plus ephemeral-storage for the local cache:
       # db 1.8G and fanal 123M measured 2026-12-21; java-db unmeasured. The
-      # limit leaves 4Gi over the emptyDir's 10Gi for the writable layer and logs.
+      # limit covers both emptyDirs (10Gi cache, 4Gi temp) plus 2Gi for the
+      # writable layer and logs.
       resources:
         requests:
           cpu: 200m
@@ -152,7 +161,7 @@ spec:
         limits:
           cpu: "1"
           memory: 1Gi
-          ephemeral-storage: 14Gi
+          ephemeral-storage: 16Gi
 
     persistence:
       enabled: true
