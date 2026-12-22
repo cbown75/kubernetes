@@ -40,6 +40,90 @@ spec:
       enabled: false
     prometheus-pushgateway:
       enabled: false
+    # node-exporter's mountstats container (port 9101, BOW-930). The kept series
+    # come to about 190 per NFS mount (4.4k on the busiest node, 23 mounts).
+    # sample_limit fails only this job's scrape (NodeNfsStatsMissing), and
+    # NodeNfsStatsNearLimit warns at 7500; keep the two numbers in step.
+    # Aggregating: `server` and `share` come from the export (mountaddr is
+    # matched to mounts by position and can be wrong while mounts change).
+    # PVs on one share with the same mount options report that share's
+    # totals, so use max by (node, server, share) for op and byte counters
+    # and max by (node, server) for transport_*, never sum; mounts of one
+    # share with different options (the arr static PVs) count separately.
+    # Of two mounts of one export, only the first is reported. `instance` is
+    # the node name here, not an address as in kubernetes-pods.
+    extraScrapeConfigs: |
+      - job_name: node-exporter-nfs
+        scrape_interval: 1m
+        sample_limit: 10000
+        body_size_limit: 16MB
+        label_limit: 16
+        label_name_length_limit: 64
+        label_value_length_limit: 512
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [monitoring]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_controller_kind, __meta_kubernetes_pod_controller_name, __meta_kubernetes_pod_container_port_number]
+            regex: DaemonSet;prometheus-node-exporter;9101
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: instance
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: node_mountstats_nfs_(mountpoint_info|event_.+)
+            action: drop
+          # Busy ops on endor, plus the NFSv4.1 state-recovery ops that only
+          # spike when a lease or session breaks.
+          - source_labels: [operation]
+            regex: GETATTR|READ|WRITE|COMMIT|LOCK|LOCKU|OPEN|OPEN_NOATTR|CLOSE|SETATTR|LOOKUP|ACCESS|SEQUENCE|CREATE|REMOVE|RENAME|READDIR|DELEGRETURN|TEST_STATEID|FREE_STATEID|BIND_CONN_TO_SESSION
+            target_label: __tmp_keep_op
+            replacement: "1"
+          - source_labels: [__name__, __tmp_keep_op]
+            regex: node_mountstats_nfs_operations_.+;
+            action: drop
+          - regex: __tmp_keep_op
+            action: labeldrop
+          - source_labels: [export]
+            regex: '\[?(.*?)\]?:/.*'
+            target_label: server
+          - source_labels: [export]
+            regex: '.*?:(/(?:[^/]+(?:/[^/]+)?)?).*'
+            target_label: share
+          # Cap pod-controlled values (inline nfs: volumes) below
+          # label_value_length_limit, which counts bytes and would fail the
+          # whole scrape: 120 characters is at most 480 bytes, 501 with the
+          # hash suffix. A truncated export keeps a 64-bit hash (MD5-based)
+          # of the full value, so two long exports with the same first 120
+          # characters stay separate series unless crafted to collide; the
+          # inline-NFS admission policy (BOW-932) is the real control. Long
+          # server or share values can still merge when aggregated.
+          - source_labels: [export]
+            modulus: 18446744073709551615
+            target_label: __tmp_export_hash
+            action: hashmod
+          - source_labels: [export, __tmp_export_hash]
+            regex: '(.{120}).+;(.*)'
+            replacement: '${1}~${2}'
+            target_label: export
+          - regex: __tmp_export_hash
+            action: labeldrop
+          - source_labels: [server]
+            regex: '(.{0,120}).*'
+            target_label: server
+          - source_labels: [share]
+            regex: '(.{0,120}).*'
+            target_label: share
     server:
       image:
         repository: prom/prometheus
@@ -50,10 +134,11 @@ spec:
       resources:
         limits:
           cpu: 2000m
-          memory: 4Gi
+          # The working set peaked at 3.8Gi under the old 4Gi limit (BOW-930).
+          memory: 6Gi
         requests:
           cpu: 1000m
-          memory: 2Gi
+          memory: 4Gi
       # Storage will be patched by overlay
       persistentVolume:
         enabled: true
@@ -199,6 +284,79 @@ spec:
                 annotations:
                   summary: "NFS requests timed out on {{ $labels.node }}"
                   description: '{{ $labels.node }} resent about {{ printf "%.0f" $value }} NFS requests in the last 10 minutes after they went unanswered past the mount timeout. Check NodeNetworkStorageStall, and the NAS logs for that time.'
+              # Per-server NFS stats (node-exporter-nfs job, BOW-930) are
+              # missing on a node:
+              # - its scrape or mountstats collector has failed within every 5m
+              #   for 15m: sustained failures fire, intermittent ones while they
+              #   recur within 5 scrapes (20% loss or more), and an outage that
+              #   ended resets. A real 0 keeps min_over_time below 1 whatever is
+              #   injected beside it (1s, NaN, huge or negative values).
+              # - the collector reports nothing, the node has no target, or it
+              #   has NFS traffic but no mountstats series. NFSv4.1 mounts renew
+              #   their lease about every minute, so a node with mounts always
+              #   shows traffic; a node whose last mount went away drops out
+              #   within 10m, under the 15m `for`. Assumes every NFS mount is the
+              #   kubelet's, visible to the exporter; a pod that keeps failing to
+              #   mount NFS also matches. A control-plane node where
+              #   csi-nfs-controller is Running is skipped here: it mounts shares
+              #   inside its own container to create and delete volumes, so this
+              #   branch is off for that node (kashyyyk today). The controller
+              #   isn't pinned, so on a worker the branch still runs.
+              # Only nodes with a kube_node_info series in the last 5m can fire,
+              # and a missed kube-state-metrics scrape doesn't reset `for`; an
+              # honor_labels target can forge one (BOW-920). Injected samples
+              # (honor_labels, remote write) beside a real 0 can't hide a
+              # failing scrape or collector, but a forged series with exactly
+              # the real labels and later timestamps makes Prometheus drop the
+              # real samples as out of order, and a forged series can hide the
+              # presence checks (BOW-920, BOW-932). Skipped while the node's main
+              # node-exporter is down or the node isn't Ready (clean shutdowns
+              # remove both targets), which NodeDown and KubeNodeNotReady cover.
+              - alert: NodeNfsStatsMissing
+                expr: >-
+                  (
+                    (min by (node) (min_over_time(up{job="node-exporter-nfs", namespace="monitoring"}[5m])) < 1)
+                    or (min by (node) (min_over_time(node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"}[5m])) < 1)
+                    or (max by (node) (up{job="node-exporter-nfs", namespace="monitoring"}) unless on (node) node_scrape_collector_success{job="node-exporter-nfs", namespace="monitoring", collector="mountstats"})
+                    or (max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m])) unless on (node) up{job="node-exporter-nfs", namespace="monitoring"})
+                    or (
+                      sum by (node) (rate(node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[10m]) > 0)
+                      unless on (node) node_mountstats_nfs_age_seconds_total{job="node-exporter-nfs", namespace="monitoring"}
+                      unless on (node) (
+                        kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", pod=~"csi-nfs-controller-.+"}
+                        and on (namespace, pod) (kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", phase="Running"} == 1)
+                        and on (node) kube_node_role{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", role="control-plane"}
+                      )
+                    )
+                  )
+                  and on (node) max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m]))
+                  unless on (node) (
+                    (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 0)
+                    and on (node) (min by (node) (min_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 0)
+                  )
+                  unless on (node) (
+                    (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
+                    and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) >= 0)
+                  )
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "Per-server NFS stats missing on {{ $labels.node }}"
+                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+              # The node-exporter-nfs scrape nears its sample_limit (10000 in
+              # extraScrapeConfigs); at the limit the node loses all its
+              # per-server NFS stats.
+              - alert: NodeNfsStatsNearLimit
+                expr: >-
+                  (max by (node) (max_over_time(scrape_samples_post_metric_relabeling{job="node-exporter-nfs", namespace="monitoring"}[10m])) > 7500)
+                  and on (node) max by (node) (last_over_time(kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m]))
+                for: 30m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "Per-server NFS stats near their sample limit on {{ $labels.node }}"
+                  description: '{{ $labels.node }} reports {{ printf "%.0f" $value }} NFS samples per scrape, close to the node-exporter-nfs sample_limit of 10000. Above it the scrape fails and the node loses its per-server NFS stats. Raise sample_limit (and this threshold) in the Prometheus HelmRelease, or drop more NFS operations there.'
               # NFS stall onset, recorded with the node's pre-stall NFS baseline
               # as its value: iowait and blocked tasks are high and the node's
               # NFS request rate is below a fifth of its median over the half
@@ -835,7 +993,7 @@ spec:
                   severity: critical
                 annotations:
                   summary: "kube-state-metrics is down or not being scraped"
-                  description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady and the storage alerts built on it can't fire."
+                  description: "No successful kube-state-metrics scrape for 5 minutes, so CNPGPrimaryNotReady, CNPGClusterDegraded, KubeNodeNotReady, NodeNfsStatsMissing, NodeNfsStatsNearLimit and the storage alerts built on it can't fire."
           - name: certmanager.rules
             rules:
               # Certificate stuck renewing — scheduled renewal overdue >7d (silent until expiry)
