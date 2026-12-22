@@ -138,3 +138,13 @@ inhibit_rules:
     target_matchers:
       - alertname=~"CNPGMetricsMissing|KubeStateMetricsStorageMetricsMissing|FluxMetricsMissing"
     equal: []
+  # NodeNfsStatsMissing for a node KubeNodeNotReady is paging about. The NFS
+  # alert keeps its own state in Prometheus, so when KubeNodeNotReady stops
+  # (the node gets cordoned, or its 2h cordon exemption runs out) the NFS alert
+  # notifies straight away instead of restarting its 15m `for` (BOW-933).
+  - source_matchers:
+      - alertname="KubeNodeNotReady"
+      - severity="critical"
+    target_matchers:
+      - alertname="NodeNfsStatsMissing"
+    equal: ["node"]
