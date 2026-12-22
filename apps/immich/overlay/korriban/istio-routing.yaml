@@ -30,6 +30,8 @@ spec:
             prefix: /api/assets
         - uri:
             prefix: /api/asset/upload
+        - uri:
+            prefix: /api/uploads
       route:
         - destination:
             host: immich-server.immich.svc.cluster.local
