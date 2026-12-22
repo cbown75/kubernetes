@@ -498,21 +498,21 @@ tests:
   # longer does.
   - interval: 1m
     input_series:
-      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", node="talos-worker-endor", condition="Ready", status="true"}'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="Ready", status="true"}'
         values: '1x5 0x40'
-      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", node="talos-worker-endor"}'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor"}'
         values: '0x45'
-      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", instance="a", node="talos-worker-coruscant", condition="Ready", status="true"}'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-coruscant", condition="Ready", status="true"}'
         values: '1x20 stale'
-      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", instance="a", node="talos-worker-coruscant"}'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-coruscant"}'
         values: '0x2 1x18 stale'
-      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", instance="b", node="talos-worker-coruscant", condition="Ready", status="true"}'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="b", node="talos-worker-coruscant", condition="Ready", status="true"}'
         values: '_x21 1x2 0x20'
-      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", instance="b", node="talos-worker-coruscant"}'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="b", node="talos-worker-coruscant"}'
         values: '_x21 1x22'
-      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", node="talos-worker-tatooine", condition="Ready", status="true"}'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-tatooine", condition="Ready", status="true"}'
         values: '1x140 0x10'
-      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", node="talos-worker-tatooine"}'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-tatooine"}'
         values: '1x150'
     alert_rule_test:
       - {eval_time: 6m, alertname: KubeNodeNotReady, exp_alerts: []}
