@@ -1536,3 +1536,23 @@ tests:
             exp_annotations:
               summary: "CNPG cluster metrics are missing"
               description: "A kube_cnpg_cluster_* family is absent, or kube_pod_labels with the CNPG role labels is absent while some CNPG cluster isn't hibernated, so the CNPG alerts can't fire or misreport. Likely causes: the CNPG Cluster version in kube-state-metrics' flux-resource-config.yaml is no longer served, kube-state-metrics lost its RBAC on clusters.postgresql.cnpg.io, or its --metric-labels-allowlist was lost. A cluster just woken from hibernation whose pods haven't come back also triggers it; check CNPGPrimaryNotReady."
+
+  # kube-state-metrics series from another namespace don't count: a
+  # NotReady reading there doesn't page for a Ready node, and an
+  # unschedulable=0 there doesn't cancel a recent cordon.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="Ready", status="true"}'
+        values: '1x30'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor"}'
+        values: '0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="talos-worker-endor", condition="Ready", status="true"}'
+        values: '0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-coruscant", condition="Ready", status="true"}'
+        values: '1x5 0x25'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-coruscant"}'
+        values: '0x2 1x28'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="talos-worker-coruscant"}'
+        values: '0x30'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: KubeNodeNotReady, exp_alerts: []}

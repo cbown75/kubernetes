@@ -314,15 +314,16 @@ spec:
               # the last 5m and its main exporter had no successful scrape in
               # that time (a node that's down or shut down for maintenance,
               # which NodeDown or KubeNodeNotReady covers). Also held back while
-              # KubeNodeNotReady is pending or firing for the node (within the
-              # last 3m, so a missed kube-state-metrics scrape doesn't lift it)
-              # and every Ready sample in those 3m says NotReady. A NotReady
-              # node KubeNodeNotReady skips (cordoned in the last 2h) whose
-              # exporter stays up still gets this alert; cordoning a node that
-              # is already NotReady restarts its 15m. Reads KubeNodeNotReady's
-              # ALERTS series, so keep that rule above this one in this group;
-              # a Resolved sent while KubeNodeNotReady takes over doesn't mean
-              # the NFS stats are back.
+              # KubeNodeNotReady's own condition (same selectors and cordon
+              # exclusion, but every Ready series NotReady) has held for the
+              # last 3 minutes, which is when KubeNodeNotReady fires. It is
+              # worked out here rather than read from ALERTS, which a scraped
+              # or remote-written series can forge, and a flapping Ready,
+              # cordon or kube-state-metrics scrape breaks the 3-minute run, so
+              # this alert fires instead. A NotReady node KubeNodeNotReady
+              # skips (cordoned in the last 2h) whose exporter stays up still
+              # gets this alert; cordoning a node that is already NotReady
+              # restarts its 15m. Keep the two cordon exclusions identical.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
@@ -351,15 +352,20 @@ spec:
                     unless on (node) (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 1)
                   )
                   unless on (node) (
-                    max by (node) (max_over_time(ALERTS{alertname="KubeNodeNotReady", alertstate=~"pending|firing", severity="critical", job="", instance=""}[3m]))
-                    and on (node) (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[3m])) == 0)
+                    count_over_time((
+                      (max by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) == 0)
+                      unless on (node) (
+                        min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) == 1
+                        and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
+                      )
+                    )[3m:1m]) >= 3
                   )
                 for: 15m
                 labels:
                   severity: warning
                 annotations:
                   summary: "Per-server NFS stats missing on {{ $labels.node }}"
-                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It resolves while KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
               # The node-exporter-nfs scrape nears its sample_limit (10000 in
               # extraScrapeConfigs); at the limit the node loses all its
               # per-server NFS stats.
