@@ -300,8 +300,8 @@ spec:
               #   mount NFS also matches. A control-plane node where
               #   csi-nfs-controller is Running is skipped here: it mounts shares
               #   inside its own container to create and delete volumes, so this
-              #   branch is off for that node (kashyyyk today). The controller
-              #   isn't pinned, so on a worker the branch still runs.
+              #   branch is off for that node (kashyyyk today). The controller is
+              #   pinned to control-plane nodes (nfs-csi-driver.yaml, BOW-933).
               # Only nodes with a kube_node_info series in the last 5m can fire,
               # and a missed kube-state-metrics scrape doesn't reset `for`; an
               # honor_labels target can forge one (BOW-920). Injected samples
@@ -311,7 +311,9 @@ spec:
               # real samples as out of order, and a forged series can hide the
               # presence checks (BOW-920, BOW-932). Skipped while the node's main
               # node-exporter is down or the node isn't Ready (clean shutdowns
-              # remove both targets), which NodeDown and KubeNodeNotReady cover.
+              # remove both targets), which NodeDown and KubeNodeNotReady cover;
+              # not for a NotReady node cordoned in the last 2h, which
+              # KubeNodeNotReady skips, so one of the two always covers it.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
@@ -337,6 +339,10 @@ spec:
                   unless on (node) (
                     (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
                     and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) >= 0)
+                    unless on (node) (
+                      min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics"}) == 1
+                      and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics"}[2h])) == 0
+                    )
                   )
                 for: 15m
                 labels:
