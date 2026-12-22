@@ -48,7 +48,11 @@ spec:
   # The strategic merge patch has no target selector: kustomize fails the
   # render, and so the HelmRelease, if no StatefulSet harbor-trivy exists,
   # instead of skipping it. The JSON6902 test before it fails the render if
-  # the chart's NFS mount moves, which the mount delete would silently miss.
+  # the trivy container's mounts or init containers change in any way (the
+  # mount delete would silently miss a moved or added NFS mount); a sidecar
+  # added at containers[1] isn't covered. XDG_CACHE_HOME goes to the temp
+  # emptyDir so nothing writes the uncapped writable layer now that
+  # ~/.cache has no mount.
   # Temp files (TMPDIR) get their own emptyDir: a scan killed by the timeout
   # or OOM leaves its trivy-* dir behind until the pod restarts, and leftovers
   # over 4Gi evict the pod without pushing the cache over its own limit.
@@ -63,12 +67,15 @@ spec:
                 path: /spec/template/spec/containers/0/name
                 value: trivy
               - op: test
-                path: /spec/template/spec/containers/0/volumeMounts/0
+                path: /spec/template/spec/containers/0/volumeMounts
                 value:
-                  name: data
-                  mountPath: /home/scanner/.cache
-                  subPath: null
-                  readOnly: false
+                  - name: data
+                    mountPath: /home/scanner/.cache
+                    subPath: null
+                    readOnly: false
+              - op: test
+                path: /spec/template/spec/initContainers
+                value: null
           - patch: |
               apiVersion: apps/v1
               kind: StatefulSet

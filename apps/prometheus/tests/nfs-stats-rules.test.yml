@@ -1114,13 +1114,36 @@ tests:
               summary: "Per-server NFS stats missing on a"
               description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
 
-  # A forged kube_node_info sample seen once doesn't admit a made-up node
-  # 6 minutes later.
+  # A failing node that leaves kube-state-metrics at minute 20 stops alerting
+  # within the 5m gate: firing at 22m, gone by 26m.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x20 stale'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x60'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x60'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+      - {eval_time: 26m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+
+  # A kube_node_info sample forged every 8 minutes doesn't keep a made-up
+  # node in the 5m gate long enough for NodeNfsStatsNearLimit's 30m `for`.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="ghost"}'
-        values: '1 stale'
+        values: '1 _x7 1 _x7 1 _x7 1 _x7 1 _x7 1 _x7 1 _x7 1 _x7'
       - series: 'scrape_samples_post_metric_relabeling{job="node-exporter-nfs", namespace="monitoring", instance="ghost", node="ghost", pod="ne-ghost"}'
-        values: '9000x60'
+        values: '9000x70'
     alert_rule_test:
       - {eval_time: 45m, alertname: NodeNfsStatsNearLimit, exp_alerts: []}
+      - {eval_time: 60m, alertname: NodeNfsStatsNearLimit, exp_alerts: []}
