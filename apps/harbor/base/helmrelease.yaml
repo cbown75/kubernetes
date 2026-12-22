@@ -35,6 +35,81 @@ spec:
     cleanupOnFail: true
     force: true
     recreate: true
+  # Trivy's cache (DB and image layers) and scan reports go on a local emptyDir
+  # at /var/trivy instead of the chart's NFS PVC (volumeClaimTemplate `data`,
+  # which stays but is no longer mounted): the nightly
+  # trivy-db download into NFS hung the node's NFS client and failed the probes
+  # of the CNPG instances there (BOW-915). A mount nested inside the NFS volume
+  # could be dropped from the server side, and NFS-held reports could be edited
+  # before the scanner reads them. The chart has no extra-volume value, and its
+  # volumeClaimTemplate can't change in place, so the PVC stays but the patch
+  # removes its mount: the kubelet doesn't mount a volume no container uses, so
+  # a Trivy restart doesn't wait on NFS.
+  # The strategic merge patch has no target selector: kustomize fails the
+  # render, and so the HelmRelease, if no StatefulSet harbor-trivy exists,
+  # instead of skipping it. The JSON6902 test before it fails the render if
+  # the trivy container's mounts or init containers change in any way (the
+  # mount delete would silently miss a moved or added NFS mount); a sidecar
+  # added at containers[1] isn't covered. XDG_CACHE_HOME goes to the temp
+  # emptyDir so nothing writes the uncapped writable layer now that
+  # ~/.cache has no mount.
+  # Temp files (TMPDIR) get their own emptyDir: a scan killed by the timeout
+  # or OOM leaves its trivy-* dir behind until the pod restarts, and leftovers
+  # over 4Gi evict the pod without pushing the cache over its own limit.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: StatefulSet
+              name: harbor-trivy
+            patch: |
+              - op: test
+                path: /spec/template/spec/containers/0/name
+                value: trivy
+              - op: test
+                path: /spec/template/spec/containers/0/volumeMounts
+                value:
+                  - name: data
+                    mountPath: /home/scanner/.cache
+                    subPath: null
+                    readOnly: false
+              - op: test
+                path: /spec/template/spec/initContainers
+                value: null
+          - patch: |
+              apiVersion: apps/v1
+              kind: StatefulSet
+              metadata:
+                name: harbor-trivy
+                namespace: harbor
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: trivy
+                        env:
+                          - name: SCANNER_TRIVY_CACHE_DIR
+                            value: /var/trivy/cache
+                          - name: SCANNER_TRIVY_REPORTS_DIR
+                            value: /var/trivy/reports
+                          - name: TMPDIR
+                            value: /var/trivy-tmp
+                          - name: XDG_CACHE_HOME
+                            value: /var/trivy-tmp
+                        volumeMounts:
+                          - mountPath: /home/scanner/.cache
+                            $patch: delete
+                          - name: trivy-local
+                            mountPath: /var/trivy
+                          - name: trivy-tmp
+                            mountPath: /var/trivy-tmp
+                    volumes:
+                      - name: trivy-local
+                        emptyDir:
+                          sizeLimit: 10Gi
+                      - name: trivy-tmp
+                        emptyDir:
+                          sizeLimit: 4Gi
   values:
     externalURL: https://registry.home.cwbtech.net
 
@@ -100,6 +175,23 @@ spec:
     # Supply-chain scanning gate (block-on-Critical is configured post-deploy per project).
     trivy:
       enabled: true
+      # The local cache starts empty after every pod restart, and Trivy's
+      # timeout covers the DB download (16 minutes on 12-20, during an NFS
+      # stall). It applies to every scan, so a hung scan holds the queue as long.
+      timeout: 20m0s
+      # The chart's defaults plus ephemeral-storage for the local cache:
+      # db 1.8G and fanal 123M measured 2026-12-21; java-db unmeasured. The
+      # limit covers both emptyDirs (10Gi cache, 4Gi temp) plus 2Gi for the
+      # writable layer and logs.
+      resources:
+        requests:
+          cpu: 200m
+          memory: 512Mi
+          ephemeral-storage: 4Gi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+          ephemeral-storage: 16Gi
 
     persistence:
       enabled: true

@@ -84,6 +84,56 @@ spec:
               mountPath: /host/root
               mountPropagation: HostToContainer
               readOnly: true
+        # Per-server NFS stats (export and mountaddr labels, telling holocron from
+        # sith) for BOW-915. Separate port and scrape job (node-exporter-nfs in the
+        # Prometheus HelmRelease), which filter the series and cap them with
+        # sample_limit, so the mountstats series can't break the node alerts that
+        # use port 9100. It reads its own /proc/self/mountstats, so it needs the host
+        # root with HostToContainer propagation to see the kubelet's NFS mounts.
+        # No readiness probe, but a crash-looping container still makes the pod
+        # NotReady (PodNotReady) and holds up DaemonSet rollouts. Keep 9101 out
+        # of the Service: a ServiceMonitor scrape would skip the job's filters.
+        - name: node-exporter-nfs
+          image: quay.io/prometheus/node-exporter:v1.13.1
+          args:
+            - --path.procfs=/host/proc
+            - --web.listen-address=:9101
+            - --web.disable-exporter-metrics
+            - --collector.disable-defaults
+            - --collector.mountstats
+          ports:
+            - containerPort: 9101
+              protocol: TCP
+              name: metrics-nfs
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 9101
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: root
+              mountPath: /host/root
+              mountPropagation: HostToContainer
+              readOnly: true
       tolerations:
         - effect: NoSchedule
           operator: Exists
