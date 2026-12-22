@@ -257,7 +257,8 @@ spec:
               # last 2 hours is skipped (cordon before a planned reboot or
               # upgrade); one left cordoned longer pages again. min, not max,
               # so a kube-state-metrics restart (new series) can't hide the
-              # recent cordon or a NotReady.
+              # recent cordon or a NotReady. NodeNfsStatsMissing's hold-back
+              # copies this condition; change both.
               - alert: KubeNodeNotReady
                 expr: >-
                   min by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) == 0
@@ -314,16 +315,21 @@ spec:
               # the last 5m and its main exporter had no successful scrape in
               # that time (a node that's down or shut down for maintenance,
               # which NodeDown or KubeNodeNotReady covers). Also held back while
-              # KubeNodeNotReady's own condition (same selectors and cordon
-              # exclusion, but every Ready series NotReady) has held for the
-              # last 3 minutes, which is when KubeNodeNotReady fires. It is
-              # worked out here rather than read from ALERTS, which a scraped
-              # or remote-written series can forge, and a flapping Ready,
-              # cordon or kube-state-metrics scrape breaks the 3-minute run, so
-              # this alert fires instead. A NotReady node KubeNodeNotReady
-              # skips (cordoned in the last 2h) whose exporter stays up still
-              # gets this alert; cordoning a node that is already NotReady
-              # restarts its 15m. Keep the two cordon exclusions identical.
+              # KubeNodeNotReady's condition (same selectors, 2h cordon window)
+              # holds at three straight one-minute steps, matching its
+              # `for: 2m`. It is worked out here rather than read from ALERTS,
+              # which a scraped or remote-written series can forge. Each step
+              # needs every Ready sample in that minute NotReady and, for the
+              # cordon exclusion, any sample cordoned, so an injected sample
+              # can only lift the hold, never apply it. Steps fall on whole
+              # minutes while rules run mid-minute, so the hold can start and
+              # end one evaluation after KubeNodeNotReady does (both fire for
+              # that evaluation). A flapping Ready, cordon or kube-state-metrics
+              # scrape breaks the run, so this alert fires instead. A NotReady
+              # node KubeNodeNotReady skips (cordoned in the last 2h) whose
+              # exporter stays up still gets this alert; cordoning a node that
+              # is already NotReady restarts its 15m. If KubeNodeNotReady's
+              # condition changes, change this copy too.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
@@ -353,9 +359,9 @@ spec:
                   )
                   unless on (node) (
                     count_over_time((
-                      (max by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) == 0)
+                      (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[1m])) == 0)
                       unless on (node) (
-                        min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) == 1
+                        max by (node) (max_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1m])) == 1
                         and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
                       )
                     )[3m:1m]) >= 3
