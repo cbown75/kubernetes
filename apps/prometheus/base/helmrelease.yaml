@@ -253,37 +253,18 @@ spec:
                   description: "Disk usage is above 95% on {{ $labels.instance }} mount {{ $labels.mountpoint }}"
               # The kubelet stopped reporting Ready. NodeDown watches
               # node-exporter, which can keep answering while the kubelet is
-              # wedged, and the other way round. Any Ready series at 0 or below
-              # counts, so an injected negative value pages instead of hiding
-              # the node. A node cordoned within the last 2 hours is skipped
-              # (cordon before a planned reboot or upgrade); one left cordoned
-              # longer pages again. The cordon counts as old when every
-              # unschedulable sample in the last 2h is 1, or when the series
-              # that stayed at 1 for the whole 2h span 110m or more between
-              # them, measured from their first to last sample. An injected 0 in
-              # a series with extra labels breaks only the first test; the
-              # second ignores it, isn't shortened by missed scrapes, and adds
-              # up the old and new series across a kube-state-metrics restart. A
-              # new series alone can make a recent cordon look old up to 10m
-              # early, and an injected all-1 series can make one look old at
-              # once; both page. A restart that leaves a gap over 10m, together
-              # with an injected 0, makes a long cordon look recent until the
-              # new series is 110m old. min, not max, on the Ready and cordon
-              # reads, so a restart can't hide a NotReady. NodeNfsStatsMissing's
-              # hold-back skips any node with a cordon sample in the last
-              # minute; change both if the Ready read changes.
+              # wedged, and the other way round. A node cordoned within the
+              # last 2 hours is skipped (cordon before a planned reboot or
+              # upgrade); one left cordoned longer pages again. min, not max,
+              # so a kube-state-metrics restart (new series) can't hide the
+              # recent cordon or a NotReady. NodeNfsStatsMissing copies the
+              # cordon condition; change both.
               - alert: KubeNodeNotReady
                 expr: >-
-                  min by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) <= 0
+                  min by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) == 0
                   unless on (node) (
                     min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) == 1
-                    unless on (node) (
-                      sum by (node) (
-                        (max_over_time(timestamp(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})[2h:1m]) - min_over_time(timestamp(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"})[2h:1m]))
-                        and min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h]) >= 1
-                      ) >= 6600
-                      or on (node) (min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) >= 1)
-                    )
+                    and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
                   )
                 for: 2m
                 labels:
@@ -321,7 +302,7 @@ spec:
               #   csi-nfs-controller is Running is skipped here: it mounts shares
               #   inside its own container to create and delete volumes, so this
               #   branch is off for that node. The controller is pinned to
-              #   control-plane nodes (nfs-csi-driver.yaml, BOW-933).
+              #   control-plane nodes (nfs-csi-driver.yaml).
               # Only nodes with a kube_node_info series in the last 5m can fire,
               # and a missed kube-state-metrics scrape doesn't reset `for`; an
               # honor_labels target can forge one (BOW-920). Injected samples
@@ -330,46 +311,13 @@ spec:
               # the real labels and later timestamps makes Prometheus drop the
               # real samples as out of order, and a forged series can hide the
               # presence checks (BOW-920, BOW-932). Skipped while the node's main
-              # node-exporter is down, or while the node has been NotReady for
-              # the last 5m and its main exporter had no successful scrape in
-              # that time (a node that's down or shut down for maintenance;
-              # NodeDown covers a live target at up 0, KubeNodeNotReady a node
-              # not cordoned in the last 2h). Also held back for a node that has
-              # been NotReady for three straight one-minute steps with no cordon
-              # sample in any of them, which KubeNodeNotReady pages for (its
-              # `for: 2m`). It is worked out here rather than read from ALERTS,
-              # which a scraped or remote-written series can forge. Each step
-              # needs every Ready sample in that minute at 0 (NaN is skipped)
-              # and no unschedulable sample at 1 or more, so a node cordoned at
-              # any age isn't held: one cordoned more than 2h ago gets this
-              # alert as well as KubeNodeNotReady. The hold also needs no Ready
-              # sample below 0 in the last 8m, and every kube-state-metrics
-              # scrape in the last 5m to have succeeded with at least 4 samples
-              # there: a failed scrape writes up 0, a replaced target writes
-              # none and leaves a short series, and 5m covers the steps' reach
-              # of up to 3m44s before the evaluation. So an injected sample
-              # can't fill a minute the real scrape missed, and an injected
-              # series with extra labels can only lift the hold, never apply it,
-              # except for one evaluation with a sample between the last whole
-              # minute and the evaluation: steps fall on whole minutes while
-              # rules run mid-minute. For the same reason the hold can start and
-              # end one evaluation after KubeNodeNotReady does, more often when
-              # the kube-state-metrics scrape lands before the evaluation in the
-              # minute (it moves when the pod is replaced). At the start both
-              # fire for that evaluation, which can send one notification of
-              # this alert and its resolve; at the end neither fires. The first
-              # evaluation after the kube-state-metrics target is replaced also
-              # drops both. After a Prometheus restart or a skipped rule-group
-              # iteration, KubeNodeNotReady can take up to 2m more to fire while
-              # this alert is held. If kube-state-metrics stops exporting one
-              # node's Ready series while its scrape succeeds, an injected 0 can
-              # still apply the hold (BOW-932). Assumes kube-state-metrics is
-              # scraped every 1m and this group runs every 1m; change [1m],
-              # [3m:1m], [8m] and the [5m] scrape check with either. A flapping
-              # Ready, cordon or kube-state-metrics scrape breaks the run, so
-              # this alert fires instead. Cordoning a node that is already
-              # NotReady restarts its 15m. If KubeNodeNotReady's Ready read
-              # changes, change this copy too.
+              # node-exporter is down, which NodeDown covers, or the node has
+              # been NotReady for 5m, which KubeNodeNotReady covers. Not skipped
+              # for a NotReady node KubeNodeNotReady leaves out (cordoned in the
+              # last 2h, same condition) while its main exporter was up in that
+              # time: the node is running, so the missing stats still page. A
+              # cordoned node shut down for maintenance (both exporter targets
+              # gone) stays skipped.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
@@ -395,23 +343,20 @@ spec:
                   unless on (node) (
                     (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
                     and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) >= 0)
-                    unless on (node) (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 1)
-                  )
-                  unless on (node) (
-                    count_over_time((
-                      (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[1m])) == 0)
-                      unless on (node) (max by (node) (max_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1m])) >= 1)
-                    )[3m:1m]) >= 3
-                    and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[8m])) >= 0)
-                    and on () (min(min_over_time(up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}[5m])) >= 1)
-                    and on () (min(count_over_time(up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}[5m])) >= 4)
+                    unless on (node) (
+                      (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 1)
+                      and on (node) (
+                        min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) == 1
+                        and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
+                      )
+                    )
                   )
                 for: 15m
                 labels:
                   severity: warning
                 annotations:
                   summary: "Per-server NFS stats missing on {{ $labels.node }}"
-                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+                  description: "The node-exporter-nfs scrape of {{ $labels.node }} is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
               # The node-exporter-nfs scrape nears its sample_limit (10000 in
               # extraScrapeConfigs); at the limit the node loses all its
               # per-server NFS stats.
