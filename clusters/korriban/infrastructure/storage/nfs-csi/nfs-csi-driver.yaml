@@ -94,18 +94,6 @@ spec:
       serviceAccountName: csi-nfs-controller-sa
       nodeSelector:
         kubernetes.io/os: linux
-      # Control-plane nodes only. The controller mounts shares inside its own
-      # container to create and delete volumes, which the node's
-      # node-exporter-nfs can't see; NodeNfsStatsMissing skips its
-      # NFS-traffic check only for a control-plane node running this pod, so
-      # on a worker without kubelet NFS mounts a long delete would page.
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: node-role.kubernetes.io/control-plane
-                    operator: Exists
       priorityClassName: system-cluster-critical
       tolerations:
         - key: "node-role.kubernetes.io/master"
