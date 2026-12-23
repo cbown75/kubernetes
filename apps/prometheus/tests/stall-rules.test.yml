@@ -1568,7 +1568,7 @@ tests:
 
   # A node cordoned for more than 2 hours across a kube-state-metrics
   # replacement (instance a, then b) that goes NotReady 10m later: the two
-  # series' cordoned samples add up, so the cordon stays old and it pages.
+  # series' spans add up, so the cordon stays old and it pages.
   - interval: 1m
     input_series:
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-tatooine", condition="Ready", status="true"}'
@@ -1587,3 +1587,26 @@ tests:
             exp_annotations:
               summary: "Node talos-worker-tatooine is NotReady"
               description: "The kubelet on talos-worker-tatooine has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."
+
+  # Cordoned at 3m, kube-state-metrics replaced at 5m (instance a, then b),
+  # NotReady from 6m: the new series alone counts the cordon as old once it
+  # spans 110m, so it pages from about 118m, a little before 2h.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-genosis", condition="Ready", status="true"}'
+        values: '1x4 stale'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-genosis"}'
+        values: '0 0 0 1 1 stale'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="b", node="talos-worker-genosis", condition="Ready", status="true"}'
+        values: '_x6 0x150'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="b", node="talos-worker-genosis"}'
+        values: '_x6 1x150'
+    alert_rule_test:
+      - {eval_time: 114m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 119m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-genosis}
+            exp_annotations:
+              summary: "Node talos-worker-genosis is NotReady"
+              description: "The kubelet on talos-worker-genosis has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."
