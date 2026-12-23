@@ -1254,7 +1254,8 @@ tests:
 
   # One missed kube-state-metrics scrape (every series stale at 20m) on a
   # recently cordoned NotReady node with its exporter up doesn't reset the
-  # alert: the current cordon is read over 5m.
+  # alert: the current cordon falls back to the last 5m while there is no
+  # current sample.
   - interval: 1m
     input_series:
       - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
@@ -1304,6 +1305,41 @@ tests:
     alert_rule_test:
       - {eval_time: 45m, alertname: KubeNodeNotReady, exp_alerts: []}
       - eval_time: 45m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # kube-state-metrics restarts at 20m (instance k1, then k2) and the
+  # NotReady node, exporter up, is cordoned at 22m: the current cordon reads
+  # from k2 at once rather than waiting for k1's last 0 to leave the 5m
+  # fallback, so the alert fires 15m after the cordon.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x59'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x59'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x59'
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="k1", node="a"}'
+        values: '1x19 stale'
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="k2", node="a"}'
+        values: '_x20 1x39'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="k1", node="a"}'
+        values: '0x19 stale'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="k2", node="a"}'
+        values: '_x20 0 0 1x37'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="k1", node="a", condition="Ready", status="true"}'
+        values: '1x4 0x15 stale'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="k2", node="a", condition="Ready", status="true"}'
+        values: '_x20 0x39'
+    alert_rule_test:
+      - {eval_time: 36m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+      - {eval_time: 37m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 37m
         alertname: NodeNfsStatsMissing
         exp_alerts:
           - exp_labels: {severity: warning, node: a}
