@@ -319,13 +319,23 @@ spec:
               # holds at three straight one-minute steps, matching its
               # `for: 2m`. It is worked out here rather than read from ALERTS,
               # which a scraped or remote-written series can forge. Each step
-              # needs every Ready sample in that minute NotReady and, for the
-              # cordon exclusion, any sample cordoned, so an injected sample
-              # can only lift the hold, never apply it. Steps fall on whole
-              # minutes while rules run mid-minute, so the hold can start and
-              # end one evaluation after KubeNodeNotReady does (both fire for
-              # that evaluation). A flapping Ready, cordon or kube-state-metrics
-              # scrape breaks the run, so this alert fires instead. A NotReady
+              # needs every Ready sample in that minute at 0, and counts as
+              # cordoned if any unschedulable sample in it is 1 or more and any
+              # in the last 2h is 0 or less. The hold also needs no Ready
+              # sample below 0 in the last 8m, which covers the lookback of
+              # KubeNodeNotReady's last three evaluations. So an injected
+              # series of any value can only lift the hold, never apply it.
+              # Steps fall on whole minutes while rules run mid-minute, so the
+              # hold can start and end one evaluation after KubeNodeNotReady
+              # does. At the start both fire for that evaluation, which can
+              # send one notification of this alert and its resolve; at the
+              # end neither fires. After a Prometheus restart the hold applies
+              # at once but KubeNodeNotReady's `for` starts over, so neither
+              # fires for about 2m. Assumes kube-state-metrics is scraped
+              # every 1m or faster and this group runs every 1m; change [1m]
+              # and [3m:1m] with either. A flapping Ready, cordon or
+              # kube-state-metrics scrape breaks the run, so this alert fires
+              # instead. A NotReady
               # node KubeNodeNotReady skips (cordoned in the last 2h) whose
               # exporter stays up still gets this alert; cordoning a node that
               # is already NotReady restarts its 15m. If KubeNodeNotReady's
@@ -355,16 +365,17 @@ spec:
                   unless on (node) (
                     (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
                     and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) >= 0)
-                    unless on (node) (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) == 1)
+                    unless on (node) (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 1)
                   )
                   unless on (node) (
                     count_over_time((
                       (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[1m])) == 0)
                       unless on (node) (
-                        max by (node) (max_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1m])) == 1
-                        and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
+                        max by (node) (max_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1m])) >= 1
+                        and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) <= 0
                       )
                     )[3m:1m]) >= 3
+                    and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[8m])) >= 0)
                   )
                 for: 15m
                 labels:

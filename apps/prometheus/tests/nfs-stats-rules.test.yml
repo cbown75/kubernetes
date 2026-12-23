@@ -944,8 +944,9 @@ tests:
               summary: "Per-server NFS stats missing on b"
               description: "The node-exporter-nfs scrape of b is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
 
-  # csi-nfs-controller Running on a worker doesn't hide that worker's
-  # missing mountstats series (the controller isn't pinned).
+  # csi-nfs-controller Running on a worker (not expected now that it's
+  # pinned to control-plane nodes) doesn't hide that worker's missing
+  # mountstats series.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1176,7 +1177,8 @@ tests:
 
   # A NotReady node cordoned more than 2h ago with its exporter up:
   # KubeNodeNotReady fires, and NodeNfsStatsMissing is held back. Ready=1
-  # and unschedulable=0 series from another namespace don't lift the hold.
+  # and unschedulable=0 series from another namespace don't lift the hold,
+  # nor does the node's own status="false" Ready series at 1.
   - interval: 1m
     input_series:
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="a"}'
@@ -1189,6 +1191,8 @@ tests:
         values: '1x160'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
         values: '1x129 0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="false"}'
+        values: '0x129 1x30'
       - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
         values: '1x160'
       - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
@@ -1545,6 +1549,13 @@ tests:
         values: '0x120'
     alert_rule_test:
       - eval_time: 40m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: a}
+            exp_annotations:
+              summary: "Node a is NotReady"
+              description: "The kubelet on a has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."
+      - eval_time: 40m
         alertname: NodeNfsStatsMissing
         exp_alerts:
           - exp_labels: {severity: warning, node: a}
@@ -1571,6 +1582,13 @@ tests:
         values: '0x120'
     alert_rule_test:
       - eval_time: 40m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: a}
+            exp_annotations:
+              summary: "Node a is NotReady"
+              description: "The kubelet on a has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."
+      - eval_time: 40m
         alertname: NodeNfsStatsMissing
         exp_alerts:
           - exp_labels: {severity: warning, node: a}
@@ -1578,8 +1596,9 @@ tests:
               summary: "Per-server NFS stats missing on a"
               description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
 
-  # kube-state-metrics series from another namespace don't count in the
-  # hold-back: an unschedulable=0 there doesn't cancel a recent cordon.
+  # kube-state-metrics series from another namespace don't count for
+  # KubeNodeNotReady: an unschedulable=0 there doesn't cancel a recent
+  # cordon, so KubeNodeNotReady stays quiet and NodeNfsStatsMissing fires.
   - interval: 1m
     input_series:
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1599,6 +1618,157 @@ tests:
     alert_rule_test:
       - {eval_time: 25m, alertname: KubeNodeNotReady, exp_alerts: []}
       - eval_time: 25m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # The hold-back's own cordon read is namespace-pinned too: an
+  # unschedulable=1 from another namespace on a never-cordoned NotReady
+  # node doesn't lift the hold while KubeNodeNotReady fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '0x59'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x4 0x55'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x59'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x59'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="a"}'
+        values: '1x59'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: a}
+            exp_annotations:
+              summary: "Node a is NotReady"
+              description: "The kubelet on a has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."
+      - {eval_time: 25m, alertname: NodeNfsStatsMissing, exp_alerts: []}
+
+  # Injected values outside 0 and 1 only lift the hold-back. A recently
+  # cordoned NotReady node with an injected unschedulable=2 series:
+  # KubeNodeNotReady still skips it, so NodeNfsStatsMissing fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '0x2 1x57'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x4 0x55'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x59'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x59'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", forged="x"}'
+        values: '2x59'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 25m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # The same node with an injected up=2 for its port 9100 exporter: the
+  # exporter still counts as up, so the NotReady skip doesn't apply.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '0x2 1x57'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x4 0x55'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x59'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x59'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x59'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a", forged="x"}'
+        values: '2x59'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 25m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # A NotReady node cordoned more than 2h ago with an injected
+  # unschedulable=-1: KubeNodeNotReady fires, and so does
+  # NodeNfsStatsMissing (the hold-back counts the 2h read as recent).
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x160'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x160'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x129 0x30'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x160'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x160'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x160'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", forged="x"}'
+        values: '-1x160'
+    alert_rule_test:
+      - eval_time: 155m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: a}
+            exp_annotations:
+              summary: "Node a is NotReady"
+              description: "The kubelet on a has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."
+      - eval_time: 155m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # A NotReady node with an injected Ready=-1 every 7m keeps
+  # KubeNodeNotReady from staying true for three evaluations. The
+  # hold-back's 8m Ready read sees a negative sample every time, so it
+  # never holds and NodeNfsStatsMissing fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '0x59'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x4 0x55'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x59'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x59'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x59'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true", forged="x"}'
+        values: '-1 _x6 -1 _x6 -1 _x6 -1 _x6 -1 _x6 -1 _x6 -1 _x6 -1 _x6 -1 _x6'
+    alert_rule_test:
+      - {eval_time: 41m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 41m
         alertname: NodeNfsStatsMissing
         exp_alerts:
           - exp_labels: {severity: warning, node: a}
