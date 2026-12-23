@@ -1539,12 +1539,21 @@ tests:
 
   # kube-state-metrics series from another namespace don't count: a
   # NotReady reading there doesn't page for a Ready node, and an
-  # unschedulable=0 there doesn't cancel a recent cordon.
+  # unschedulable=0 there doesn't cancel a recent cordon. Endor's other
+  # conditions (MemoryPressure and so on) at 0 don't page either.
   - interval: 1m
     input_series:
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="Ready", status="true"}'
         values: '1x30'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor"}'
+        values: '0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="MemoryPressure", status="true"}'
+        values: '0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="DiskPressure", status="true"}'
+        values: '0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="PIDPressure", status="true"}'
+        values: '0x30'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="talos-worker-endor", condition="NetworkUnavailable", status="true"}'
         values: '0x30'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="talos-worker-endor", condition="Ready", status="true"}'
         values: '0x30'

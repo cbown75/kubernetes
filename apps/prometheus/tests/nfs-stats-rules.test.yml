@@ -11,6 +11,8 @@ tests:
   # Healthy: target up, collector succeeds, mountstats series present.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -32,6 +34,8 @@ tests:
   # A control-plane node with no NFS traffic and no mountstats series stays quiet.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="cp"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="cp", condition="Ready", status="true"}'
@@ -51,6 +55,8 @@ tests:
   # 18m, firing at 21m.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -78,6 +84,8 @@ tests:
   # A 5-minute outage that has recovered never fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -100,6 +108,8 @@ tests:
   # A scrape that fails every other minute fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -126,6 +136,8 @@ tests:
   # The collector fails while the scrape succeeds.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -152,6 +164,8 @@ tests:
   # The collector fails every other scrape.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -178,6 +192,8 @@ tests:
   # A 5-minute collector failure that has recovered never fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -199,6 +215,8 @@ tests:
   # The collector series is absent while the scrape succeeds (collector not enabled).
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -223,6 +241,8 @@ tests:
   # A node with no node-exporter-nfs target and no NFS traffic; node b is fine.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -257,6 +277,8 @@ tests:
   # NFS traffic on the node but no mountstats series (mounts not visible to the container).
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -282,6 +304,8 @@ tests:
   # mountstats series stop together, no alert.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -305,6 +329,8 @@ tests:
   # A one-off NFS burst on a node with no mounts doesn't fire.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -340,6 +366,8 @@ tests:
   # don't hide a failing scrape.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -368,6 +396,8 @@ tests:
   # A forged collector_success=1 with an extra label doesn't hide a real collector failure.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -397,6 +427,8 @@ tests:
   # labels), with forged collector and mountstats series, don't hide it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -431,6 +463,8 @@ tests:
   # labels), with forged collector and mountstats series, don't hide it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -465,6 +499,8 @@ tests:
   # labels), with forged collector and mountstats series, don't hide it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -499,6 +535,8 @@ tests:
   # labels), with forged collector and mountstats series, don't hide it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -532,6 +570,8 @@ tests:
   # Forged 1s colliding with a failing collector's series don't hide it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -558,6 +598,8 @@ tests:
   # Forged NaN samples colliding with a failing collector's series don't hide it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -585,6 +627,8 @@ tests:
   # for a failing nfs scrape.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -608,6 +652,8 @@ tests:
   # suppressed: the values aren't sane, so it fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -631,6 +677,8 @@ tests:
   # suppress the alert for a node whose nfs scrape is failing.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -653,6 +701,8 @@ tests:
   # The node's main node-exporter is down: NodeDown covers it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -669,6 +719,8 @@ tests:
   # A clean shutdown: both targets vanish and the node goes NotReady; KubeNodeNotReady covers it.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -689,6 +741,8 @@ tests:
   # A deleted node: every series for it stops at minute 5.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x4 0'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x4 stale'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -710,6 +764,8 @@ tests:
   # A DaemonSet pod replacement whose first scrape fails doesn't fire.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -737,6 +793,8 @@ tests:
   # A failure that recovers resolves once the last 5 minutes are clean.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -764,6 +822,8 @@ tests:
   # NodeNfsStatsNearLimit fires above 7500 samples for 30m, not at 7000.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -810,6 +870,8 @@ tests:
   # node near the limit.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -848,6 +910,8 @@ tests:
   # markers) doesn't fire.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -873,6 +937,8 @@ tests:
   # namespace, and nothing matching the skip.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -949,6 +1015,8 @@ tests:
   # mountstats series.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -986,6 +1054,8 @@ tests:
   # doesn't keep the skip on.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -1036,6 +1106,8 @@ tests:
   # traffic branch.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -1063,6 +1135,8 @@ tests:
   # minute) doesn't reset a pending alert for a failing scrape.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x14 0 1x105'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x14 stale 1x105'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -1098,6 +1172,8 @@ tests:
   # alert (kube_node_info and Ready stale for a minute).
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x14 0 1x105'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x14 stale 1x105'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
@@ -1119,6 +1195,8 @@ tests:
   # within the 5m gate: firing at 22m, gone by 26m.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x20 0'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x20 stale'
       - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
@@ -1141,6 +1219,8 @@ tests:
   # node in the 5m gate long enough for NodeNfsStatsNearLimit's 30m `for`.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1 0x7 1 0x7 1 0x7 1 0x7 1 0x7 1 0x7 1 0x7 1 0x7'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="ghost"}'
         values: '1 _x7 1 _x7 1 _x7 1 _x7 1 _x7 1 _x7 1 _x7 1 _x7'
       - series: 'scrape_samples_post_metric_relabeling{job="node-exporter-nfs", namespace="monitoring", instance="ghost", node="ghost", pod="ne-ghost"}'
@@ -1153,6 +1233,8 @@ tests:
   # port 9100 exporter is still up: the missing NFS stats still fire.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1179,8 +1261,18 @@ tests:
   # KubeNodeNotReady fires, and NodeNfsStatsMissing is held back. Ready=1
   # and unschedulable=0 series from another namespace don't lift the hold,
   # nor does the node's own status="false" Ready series at 1.
+  # A Ready=-1 and a kube-state-metrics up=0 from another namespace,
+  # or a DiskPressure condition at 1, don't lift it either.
   - interval: 1m
     input_series:
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="DiskPressure", status="true"}'
+        values: '1x160'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="a", condition="Ready", status="true", forged="x"}'
+        values: '-1x160'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="other", service="kube-state-metrics"}'
+        values: '0x160'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x160'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="a"}'
         values: '0x160'
       - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="other", node="a", condition="Ready", status="true"}'
@@ -1213,6 +1305,8 @@ tests:
   # targets go away). Nothing fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1238,6 +1332,8 @@ tests:
   # then needs its full 15m.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x80'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x80'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1274,6 +1370,8 @@ tests:
   # in every nine still gets the alert.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x62'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x62'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1302,6 +1400,8 @@ tests:
   # NodeNfsStatsMissing resolves in Prometheus instead of being muted.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x60'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x60'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1337,6 +1437,8 @@ tests:
   # to say NotReady.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x60'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x60'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1371,6 +1473,8 @@ tests:
   # let NodeNfsStatsMissing through.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x40 0 1x29'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x40 stale 1x29'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1393,6 +1497,8 @@ tests:
   # once KubeNodeNotReady stops.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x60'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x60'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1416,6 +1522,8 @@ tests:
   # NotReady node.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1445,6 +1553,8 @@ tests:
   # fires instead of both staying quiet.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1 stale 1'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1472,6 +1582,8 @@ tests:
   # back.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x60'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x60'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1500,6 +1612,8 @@ tests:
   # evaluation later, so both fire for that evaluation.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x140'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x140'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1535,6 +1649,8 @@ tests:
   # hold-back needs every sample in each minute NotReady, so it isn't held.
   - interval: 30s
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1568,6 +1684,8 @@ tests:
   # NodeNfsStatsMissing.
   - interval: 30s
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x120'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x120'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1601,6 +1719,8 @@ tests:
   # cordon, so KubeNodeNotReady stays quiet and NodeNfsStatsMissing fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1630,6 +1750,8 @@ tests:
   # node doesn't lift the hold while KubeNodeNotReady fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1659,6 +1781,8 @@ tests:
   # KubeNodeNotReady still skips it, so NodeNfsStatsMissing fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1687,6 +1811,8 @@ tests:
   # exporter still counts as up, so the NotReady skip doesn't apply.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1711,11 +1837,42 @@ tests:
               summary: "Per-server NFS stats missing on a"
               description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
 
+  # And with an injected up=0: the real up=1 still counts.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x59'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '0x2 1x57'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x4 0x55'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x59'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x59'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x59'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a", forged="x"}'
+        values: '0x59'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 25m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
   # A NotReady node cordoned more than 2h ago with an injected
   # unschedulable=-1: KubeNodeNotReady fires, and so does
   # NodeNfsStatsMissing (the hold-back counts the 2h read as recent).
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x160'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x160'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1752,6 +1909,8 @@ tests:
   # never holds and NodeNfsStatsMissing fires.
   - interval: 1m
     input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x59'
       - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
         values: '1x59'
       - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
@@ -1769,6 +1928,78 @@ tests:
     alert_rule_test:
       - {eval_time: 41m, alertname: KubeNodeNotReady, exp_alerts: []}
       - eval_time: 41m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # kube-state-metrics fails every third scrape, and an injected Ready=0
+  # (then NaN) fills each minute: the hold-back needs every
+  # kube-state-metrics scrape in the last 5m to succeed, so it doesn't
+  # hold while KubeNodeNotReady's condition is false.
+  - interval: 15s
+    input_series:
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1 _ _ _ 1 _ _ _ stale _ _ _ 1'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0 _ _ _ 0 _ _ _ stale _ _ _ 0'
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics", instance="ksm:8080"}'
+        values: '1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1 _ _ _ 1 _ _ _ 0 _ _ _ 1'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0 _ _ _ 0'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true", forged="x"}'
+        values: '_ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _ 0 NaN _ _'
+    alert_rule_test:
+      - {eval_time: 40m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 40m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+      - {eval_time: 59m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 59m
+        alertname: NodeNfsStatsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+            exp_annotations:
+              summary: "Per-server NFS stats missing on a"
+              description: "The node-exporter-nfs scrape of a is failing, its mountstats collector fails or reports nothing, the node has no target, or it has NFS traffic but no mountstats series (the exporter can't see its mounts, or a pod there keeps failing to mount NFS), so a storage stall there can't be traced to holocron or sith. It usually resolves once KubeNodeNotReady fires for the node, which doesn't mean the stats are back. The target's last error on Prometheus's /targets page names a failed scrape's cause (sample, label or body size limits); scrape_samples_post_metric_relabeling for the job shows how close the node is to its sample_limit of 10000."
+
+  # A NotReady node cordoned more than 2h ago with an injected
+  # unschedulable=0 (then NaN): KubeNodeNotReady counts the cordon as
+  # recent and skips the node, and the hold-back lifts, so
+  # NodeNfsStatsMissing fires.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}'
+        values: '1x160'
+      - series: 'kube_node_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x160'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a"}'
+        values: '1x160'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", forged="x"}'
+        values: '_x140 0 NaN'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", node="a", condition="Ready", status="true"}'
+        values: '1x129 0x30'
+      - series: 'up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '1x160'
+      - series: 'node_nfs_rpcs_total{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter", node="a"}'
+        values: '0x160'
+      - series: 'up{job="node-exporter-nfs", namespace="monitoring", instance="a", node="a", pod="ne-a"}'
+        values: '0x160'
+    alert_rule_test:
+      - {eval_time: 158m, alertname: KubeNodeNotReady, exp_alerts: []}
+      - eval_time: 158m
         alertname: NodeNfsStatsMissing
         exp_alerts:
           - exp_labels: {severity: warning, node: a}

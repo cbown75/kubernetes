@@ -313,29 +313,33 @@ spec:
               # presence checks (BOW-920, BOW-932). Skipped while the node's main
               # node-exporter is down, or while the node has been NotReady for
               # the last 5m and its main exporter had no successful scrape in
-              # that time (a node that's down or shut down for maintenance,
-              # which NodeDown or KubeNodeNotReady covers). Also held back while
+              # that time (a node that's down or shut down for maintenance;
+              # NodeDown covers a live target at up 0, KubeNodeNotReady a node
+              # not cordoned in the last 2h). Also held back while
               # KubeNodeNotReady's condition (same selectors, 2h cordon window)
-              # holds at three straight one-minute steps, matching its
-              # `for: 2m`. It is worked out here rather than read from ALERTS,
-              # which a scraped or remote-written series can forge. Each step
-              # needs every Ready sample in that minute at 0, and counts as
-              # cordoned if any unschedulable sample in it is 1 or more and any
-              # in the last 2h is 0 or less. The hold also needs no Ready
-              # sample below 0 in the last 8m, which covers the lookback of
-              # KubeNodeNotReady's last three evaluations. So an injected
-              # series of any value can only lift the hold, never apply it.
-              # Steps fall on whole minutes while rules run mid-minute, so the
-              # hold can start and end one evaluation after KubeNodeNotReady
-              # does. At the start both fire for that evaluation, which can
-              # send one notification of this alert and its resolve; at the
-              # end neither fires. After a Prometheus restart the hold applies
-              # at once but KubeNodeNotReady's `for` starts over, so neither
-              # fires for about 2m. Assumes kube-state-metrics is scraped
-              # every 1m or faster and this group runs every 1m; change [1m]
-              # and [3m:1m] with either. A flapping Ready, cordon or
-              # kube-state-metrics scrape breaks the run, so this alert fires
-              # instead. A NotReady
+              # holds at three straight one-minute steps, matching its `for:
+              # 2m`. It is worked out here rather than read from ALERTS, which a
+              # scraped or remote-written series can forge. Each step needs
+              # every Ready sample in that minute at 0 (NaN is skipped), and
+              # counts as cordoned if any unschedulable sample in it is 1 or
+              # more and any in the last 2h is 0 or less. The hold also needs no
+              # Ready sample below 0 in the last 8m, which covers the lookback
+              # of KubeNodeNotReady's last three evaluations, and no failed
+              # kube-state-metrics scrape in the last 5m, so an injected sample
+              # can't fill a minute the real scrape missed. An injected series
+              # with extra labels can then only lift the hold, never apply it,
+              # except for one evaluation with a sample between the last whole
+              # minute and the evaluation: steps fall on whole minutes while
+              # rules run mid-minute. For the same reason the hold can start and
+              # end one evaluation after KubeNodeNotReady does. At the start
+              # both fire for that evaluation, which can send one notification
+              # of this alert and its resolve; at the end neither fires. After a
+              # Prometheus restart or a skipped rule-group iteration,
+              # KubeNodeNotReady can take up to 2m more to fire while this alert
+              # is held. Assumes kube-state-metrics is scraped every 1m or
+              # faster and this group runs every 1m; change [1m] and [3m:1m]
+              # with either. A flapping Ready, cordon or kube-state-metrics
+              # scrape breaks the run, so this alert fires instead. A NotReady
               # node KubeNodeNotReady skips (cordoned in the last 2h) whose
               # exporter stays up still gets this alert; cordoning a node that
               # is already NotReady restarts its 15m. If KubeNodeNotReady's
@@ -376,6 +380,7 @@ spec:
                       )
                     )[3m:1m]) >= 3
                     and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[8m])) >= 0)
+                    and on () (min(min_over_time(up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}[5m])) >= 1)
                   )
                 for: 15m
                 labels:
