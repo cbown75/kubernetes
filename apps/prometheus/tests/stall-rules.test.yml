@@ -1565,3 +1565,25 @@ tests:
         values: '0x30'
     alert_rule_test:
       - {eval_time: 20m, alertname: KubeNodeNotReady, exp_alerts: []}
+
+  # A node cordoned for more than 2 hours across a kube-state-metrics
+  # replacement (instance a, then b) that goes NotReady 10m later: the two
+  # series' cordoned samples add up, so the cordon stays old and it pages.
+  - interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-tatooine", condition="Ready", status="true"}'
+        values: '1x100 stale'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="a", node="talos-worker-tatooine"}'
+        values: '1x100 stale'
+      - series: 'kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="b", node="talos-worker-tatooine", condition="Ready", status="true"}'
+        values: '_x101 1x9 0x30'
+      - series: 'kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", instance="b", node="talos-worker-tatooine"}'
+        values: '_x101 1x39'
+    alert_rule_test:
+      - eval_time: 130m
+        alertname: KubeNodeNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, node: talos-worker-tatooine}
+            exp_annotations:
+              summary: "Node talos-worker-tatooine is NotReady"
+              description: "The kubelet on talos-worker-tatooine has not reported Ready for 2 minutes and the node wasn't cordoned in the last 2 hours. Its pods can't be restarted or replaced until it recovers or is drained."

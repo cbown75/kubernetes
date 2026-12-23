@@ -255,16 +255,23 @@ spec:
               # node-exporter, which can keep answering while the kubelet is
               # wedged, and the other way round. A node cordoned within the
               # last 2 hours is skipped (cordon before a planned reboot or
-              # upgrade); one left cordoned longer pages again. min, not max,
-              # so a kube-state-metrics restart (new series) can't hide the
-              # recent cordon or a NotReady. NodeNfsStatsMissing's hold-back
-              # copies this condition; change both.
+              # upgrade); one left cordoned longer pages again. The cordon
+              # counts as old once the unschedulable series that stayed at 1
+              # for the whole 2h hold 110 or more samples between them (one a
+              # minute). An injected 0 in a series with extra labels can't
+              # remove those samples, so it can't make an old cordon look
+              # recent, and across a kube-state-metrics restart the old and
+              # new series add up. A new series alone can make a recent
+              # cordon look old up to 10m early. min, not max, on the Ready
+              # and cordon reads, so a restart can't hide a NotReady.
+              # NodeNfsStatsMissing's hold-back copies this condition; change
+              # both.
               - alert: KubeNodeNotReady
                 expr: >-
                   min by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) == 0
                   unless on (node) (
                     min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) == 1
-                    and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
+                    unless on (node) (sum by (node) (count_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h]) and min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h]) >= 1) >= 110)
                   )
                 for: 2m
                 labels:
@@ -316,34 +323,44 @@ spec:
               # that time (a node that's down or shut down for maintenance;
               # NodeDown covers a live target at up 0, KubeNodeNotReady a node
               # not cordoned in the last 2h). Also held back while
-              # KubeNodeNotReady's condition (same selectors, 2h cordon window)
-              # holds at three straight one-minute steps, matching its `for:
-              # 2m`. It is worked out here rather than read from ALERTS, which a
-              # scraped or remote-written series can forge. Each step needs
-              # every Ready sample in that minute at 0 (NaN is skipped), and
-              # counts as cordoned if any unschedulable sample in it is 1 or
-              # more and any in the last 2h is 0 or less. The hold also needs no
-              # Ready sample below 0 in the last 8m, which covers the lookback
-              # of KubeNodeNotReady's last three evaluations, and no failed
-              # kube-state-metrics scrape in the last 5m, so an injected sample
-              # can't fill a minute the real scrape missed. An injected series
-              # with extra labels can then only lift the hold, never apply it,
-              # except for one evaluation with a sample between the last whole
-              # minute and the evaluation: steps fall on whole minutes while
-              # rules run mid-minute. For the same reason the hold can start and
-              # end one evaluation after KubeNodeNotReady does. At the start
-              # both fire for that evaluation, which can send one notification
-              # of this alert and its resolve; at the end neither fires. After a
-              # Prometheus restart or a skipped rule-group iteration,
+              # KubeNodeNotReady's condition (same selectors and cordon-age
+              # read) holds at three straight one-minute steps, matching its
+              # `for: 2m`. It is worked out here rather than read from ALERTS,
+              # which a scraped or remote-written series can forge. Each step
+              # needs every Ready sample in that minute at 0 (NaN is skipped),
+              # and counts as cordoned if any unschedulable sample in it is 1 or
+              # more and the cordon isn't old by KubeNodeNotReady's count. The
+              # hold also needs no Ready sample below 0 in the last 8m, which
+              # covers the lookback of KubeNodeNotReady's last three
+              # evaluations, and every kube-state-metrics scrape in the last 5m
+              # to have succeeded with at least 4 samples there: a failed scrape
+              # writes up 0, a replaced target writes none and leaves a short
+              # series, and 5m covers the steps' reach of up to 3m44s before the
+              # evaluation. So an injected sample can't fill a minute the real
+              # scrape missed. An injected series with extra labels can then
+              # only lift the hold, never apply it, except for one evaluation
+              # with a sample between the last whole minute and the evaluation:
+              # steps fall on whole minutes while rules run mid-minute. For the
+              # same reason the hold can start and end one evaluation after
+              # KubeNodeNotReady does, more often when the kube-state-metrics
+              # scrape lands before the evaluation in the minute (it moves when
+              # the pod is replaced). At the start both fire for that
+              # evaluation, which can send one notification of this alert and
+              # its resolve; at the end neither fires. The first evaluation
+              # after the kube-state-metrics target is replaced also drops both.
+              # After a Prometheus restart or a skipped rule-group iteration,
               # KubeNodeNotReady can take up to 2m more to fire while this alert
-              # is held. Assumes kube-state-metrics is scraped every 1m or
-              # faster and this group runs every 1m; change [1m] and [3m:1m]
-              # with either. A flapping Ready, cordon or kube-state-metrics
-              # scrape breaks the run, so this alert fires instead. A NotReady
-              # node KubeNodeNotReady skips (cordoned in the last 2h) whose
-              # exporter stays up still gets this alert; cordoning a node that
-              # is already NotReady restarts its 15m. If KubeNodeNotReady's
-              # condition changes, change this copy too.
+              # is held. If kube-state-metrics stops exporting one node's Ready
+              # series while its scrape succeeds, an injected 0 can still apply
+              # the hold (BOW-932). Assumes kube-state-metrics is scraped every
+              # 1m or faster and this group runs every 1m; change [1m], [3m:1m],
+              # [8m], the [5m] scrape check and the 110-sample cordon count with
+              # either. A flapping Ready, cordon or kube-state-metrics scrape
+              # breaks the run, so this alert fires instead. A NotReady node
+              # KubeNodeNotReady skips (cordoned in the last 2h) whose exporter
+              # stays up still gets this alert; cordoning a node that is already
+              # NotReady restarts its 15m. If KubeNodeNotReady's condition
+              # changes, change this copy too.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
@@ -376,11 +393,12 @@ spec:
                       (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[1m])) == 0)
                       unless on (node) (
                         max by (node) (max_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[1m])) >= 1
-                        and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) <= 0
+                        unless on (node) (sum by (node) (count_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h]) and min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h]) >= 1) >= 110)
                       )
                     )[3m:1m]) >= 3
                     and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[8m])) >= 0)
                     and on () (min(min_over_time(up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}[5m])) >= 1)
+                    and on () (min(count_over_time(up{job="kubernetes-service-endpoints", namespace="monitoring", service="kube-state-metrics"}[5m])) >= 4)
                   )
                 for: 15m
                 labels:
