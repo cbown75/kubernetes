@@ -257,13 +257,15 @@ spec:
               # last 2 hours is skipped (cordon before a planned reboot or
               # upgrade); one left cordoned longer pages again. min, not max,
               # so a kube-state-metrics restart (new series) can't hide the
-              # recent cordon or a NotReady.
+              # recent cordon or a NotReady. NodeNfsStatsMissing copies the
+              # cordon condition (falling back to the last 5m for the current
+              # cordon); change both.
               - alert: KubeNodeNotReady
                 expr: >-
-                  min by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", condition="Ready", status="true"}) == 0
+                  min by (node) (kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}) == 0
                   unless on (node) (
-                    min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics"}) == 1
-                    and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics"}[2h])) == 0
+                    min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) == 1
+                    and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
                   )
                 for: 2m
                 labels:
@@ -297,11 +299,10 @@ spec:
               #   shows traffic; a node whose last mount went away drops out
               #   within 10m, under the 15m `for`. Assumes every NFS mount is the
               #   kubelet's, visible to the exporter; a pod that keeps failing to
-              #   mount NFS also matches. A control-plane node where
-              #   csi-nfs-controller is Running is skipped here: it mounts shares
-              #   inside its own container to create and delete volumes, so this
-              #   branch is off for that node (kashyyyk today). The controller
-              #   isn't pinned, so on a worker the branch still runs.
+              #   mount NFS also matches. The node where csi-nfs-controller is
+              #   Running is skipped here: it mounts shares inside its own
+              #   container to create and delete volumes, which the exporter
+              #   can't see, so this branch is off for that node.
               # Only nodes with a kube_node_info series in the last 5m can fire,
               # and a missed kube-state-metrics scrape doesn't reset `for`; an
               # honor_labels target can forge one (BOW-920). Injected samples
@@ -309,9 +310,19 @@ spec:
               # failing scrape or collector, but a forged series with exactly
               # the real labels and later timestamps makes Prometheus drop the
               # real samples as out of order, and a forged series can hide the
-              # presence checks (BOW-920, BOW-932). Skipped while the node's main
-              # node-exporter is down or the node isn't Ready (clean shutdowns
-              # remove both targets), which NodeDown and KubeNodeNotReady cover.
+              # presence checks (BOW-920, BOW-932). Skipped while the node's
+              # main node-exporter is down, which NodeDown covers, or the node
+              # has been NotReady for 5m, which KubeNodeNotReady covers. Not
+              # skipped for a NotReady node KubeNodeNotReady leaves out
+              # (cordoned in the last 2h, its condition; the current cordon
+              # falls back to the last 5m only while kube-state-metrics has no
+              # current sample, so a missed scrape doesn't reset `for`; one
+              # within 5m of a kube-state-metrics restart can still delay it a
+              # few minutes) while its main exporter was up in the last 5m: the
+              # node is running, so the missing stats still page. A cordoned
+              # node shut down for maintenance (exporter targets gone or down)
+              # stays skipped. When the cordon turns 2h old this alert resolves
+              # about 2m before KubeNodeNotReady fires.
               - alert: NodeNfsStatsMissing
                 expr: >-
                   (
@@ -325,7 +336,6 @@ spec:
                       unless on (node) (
                         kube_pod_info{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", pod=~"csi-nfs-controller-.+"}
                         and on (namespace, pod) (kube_pod_status_phase{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="kube-system", phase="Running"} == 1)
-                        and on (node) kube_node_role{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", role="control-plane"}
                       )
                     )
                   )
@@ -337,6 +347,13 @@ spec:
                   unless on (node) (
                     (max by (node) (max_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) == 0)
                     and on (node) (min by (node) (min_over_time(kube_node_status_condition{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring", condition="Ready", status="true"}[5m])) >= 0)
+                    unless on (node) (
+                      (max by (node) (max_over_time(up{job="kubernetes-pods", namespace="monitoring", app_kubernetes_io_name="prometheus-node-exporter"}[5m])) >= 1)
+                      and on (node) (
+                        (min by (node) (kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}) or on (node) min by (node) (last_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[5m]))) == 1
+                        and on (node) min by (node) (min_over_time(kube_node_spec_unschedulable{job="kubernetes-service-endpoints", service="kube-state-metrics", namespace="monitoring"}[2h])) == 0
+                      )
+                    )
                   )
                 for: 15m
                 labels:
