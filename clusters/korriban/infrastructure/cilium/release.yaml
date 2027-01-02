@@ -103,6 +103,10 @@ spec:
     tunnelProtocol: geneve
     tunnelPort: 6081
     kubeProxyReplacement: true
+    # Required by Istio sidecars: otherwise Cilium swaps service IPs for pod IPs inside
+    # the pod, and the sidecar keeps connections to pods that have been replaced.
+    socketLB:
+      hostNamespaceOnly: true
     # Talos KubePrism: load-balances across all control planes on every node.
     k8sServiceHost: localhost
     k8sServicePort: 7445
@@ -194,6 +198,3 @@ spec:
       limits:
         memory: 1Gi
     rollOutCiliumPods: true
-    # Change the value to restart the agents after editing node-config.yaml.
-    podAnnotations:
-      home.cwbtech.net/node-config-rev: "1"
