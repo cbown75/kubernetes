@@ -4,6 +4,7 @@ resources:
   - ../../base
   - istio-routing.yaml
   - sealed-secrets.yaml
+  - sealed-secrets-encryption-keys.yaml
 commonAnnotations:
   app.kubernetes.io/instance: korriban
 patches:
