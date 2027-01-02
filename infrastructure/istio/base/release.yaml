@@ -32,7 +32,7 @@ spec:
   chart:
     spec:
       chart: base
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
@@ -56,11 +56,15 @@ spec:
   chart:
     spec:
       chart: cni
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
         namespace: flux-system
+  upgrade:
+    remediation:
+      retries: 1
+      remediateLastFailure: true
   values:
     cni:
       # Enable chained mode to work WITH Cilium
@@ -105,11 +109,17 @@ spec:
   chart:
     spec:
       chart: istiod
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
         namespace: flux-system
+  # A failed istiod upgrade leaves the new injection template in place, and the old
+  # istiod cannot restart with it. Rolling back restores both together.
+  upgrade:
+    remediation:
+      retries: 1
+      remediateLastFailure: true
   values:
     pilot:
       # Enable CNI mode
@@ -151,11 +161,15 @@ spec:
   chart:
     spec:
       chart: gateway
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
         namespace: flux-system
+  upgrade:
+    remediation:
+      retries: 1
+      remediateLastFailure: true
   values:
     service:
       type: LoadBalancer
