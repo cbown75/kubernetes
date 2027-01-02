@@ -31,7 +31,7 @@ patches:
   # Harbor and OnCall set the same annotation in their HelmReleases.
   - target:
       kind: Deployment
-      name: n8n-worker|semaphore|nebula-sync-pihole1|nebula-sync-pihole3|nebula-sync-pihole5
+      name: n8n|n8n-worker|semaphore|nebula-sync-pihole1|nebula-sync-pihole3|nebula-sync-pihole5
     patch: |
       apiVersion: apps/v1
       kind: Deployment
@@ -41,23 +41,4 @@ patches:
         template:
           metadata:
             annotations:
-              home.cwbtech.net/istio-proxy-rev: "1.28.10"
-  # Temporary: keeps n8n on the node that is trying out the Cilium setting in
-  # clusters/korriban/infrastructure/cilium/node-config.yaml. Afterwards, drop this
-  # patch and add n8n back to the list above.
-  - target:
-      kind: Deployment
-      name: n8n
-    patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: n8n
-      spec:
-        template:
-          metadata:
-            annotations:
               home.cwbtech.net/istio-proxy-rev: "1.29.10"
-          spec:
-            nodeSelector:
-              kubernetes.io/hostname: talos-worker-ziost
