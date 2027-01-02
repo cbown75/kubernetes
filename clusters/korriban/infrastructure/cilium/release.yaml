@@ -194,3 +194,6 @@ spec:
       limits:
         memory: 1Gi
     rollOutCiliumPods: true
+    # Change the value to restart the agents after editing node-config.yaml.
+    podAnnotations:
+      home.cwbtech.net/node-config-rev: "1"
