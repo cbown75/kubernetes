@@ -11,7 +11,7 @@ spec:
     kind: GitRepository
     name: flux-system
   wait: true
-  timeout: 20m
+  timeout: 10m
   retryInterval: 2m
   healthChecks:
     - apiVersion: helm.toolkit.fluxcd.io/v2
