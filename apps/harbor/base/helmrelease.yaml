@@ -123,7 +123,7 @@ spec:
                 template:
                   metadata:
                     annotations:
-                      home.cwbtech.net/istio-proxy-rev: "1.29.10"
+                      home.cwbtech.net/istio-proxy-rev: "1.30.10"
           - target:
               kind: StatefulSet
             patch: |
@@ -135,7 +135,7 @@ spec:
                 template:
                   metadata:
                     annotations:
-                      home.cwbtech.net/istio-proxy-rev: "1.29.10"
+                      home.cwbtech.net/istio-proxy-rev: "1.30.10"
   values:
     externalURL: https://registry.home.cwbtech.net
 

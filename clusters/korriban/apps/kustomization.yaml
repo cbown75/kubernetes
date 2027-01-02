@@ -41,4 +41,4 @@ patches:
         template:
           metadata:
             annotations:
-              home.cwbtech.net/istio-proxy-rev: "1.29.10"
+              home.cwbtech.net/istio-proxy-rev: "1.30.10"
