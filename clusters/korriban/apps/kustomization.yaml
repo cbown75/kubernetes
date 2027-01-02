@@ -25,3 +25,20 @@ resources:
   - semaphore
   - databases
   - harbor
+patches:
+  # Istio injects the sidecar only when a pod is created. Set this to the istiod
+  # version after each Istio upgrade to recreate these pods with the new sidecar.
+  # Harbor and OnCall set the same annotation in their HelmReleases.
+  - target:
+      kind: Deployment
+      name: n8n|n8n-worker|semaphore|nebula-sync-pihole1|nebula-sync-pihole3|nebula-sync-pihole5
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: istio-proxy-rev
+      spec:
+        template:
+          metadata:
+            annotations:
+              home.cwbtech.net/istio-proxy-rev: "1.28.10"

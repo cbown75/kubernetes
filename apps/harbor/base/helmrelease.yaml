@@ -110,6 +110,32 @@ spec:
                       - name: trivy-tmp
                         emptyDir:
                           sizeLimit: 4Gi
+          # Istio injects the sidecar only when a pod is created. Set this to the istiod
+          # version after each Istio upgrade to recreate the pods with the new sidecar.
+          - target:
+              kind: Deployment
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: istio-proxy-rev
+              spec:
+                template:
+                  metadata:
+                    annotations:
+                      home.cwbtech.net/istio-proxy-rev: "1.28.10"
+          - target:
+              kind: StatefulSet
+            patch: |
+              apiVersion: apps/v1
+              kind: StatefulSet
+              metadata:
+                name: istio-proxy-rev
+              spec:
+                template:
+                  metadata:
+                    annotations:
+                      home.cwbtech.net/istio-proxy-rev: "1.28.10"
   values:
     externalURL: https://registry.home.cwbtech.net
 
