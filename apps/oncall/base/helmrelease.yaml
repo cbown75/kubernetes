@@ -24,12 +24,11 @@ spec:
       retries: 3
   upgrade:
     cleanupOnFail: true
-    # No automatic rollback while the previous Helm revision still uses chart-generated
-    # keys. Restore retries: 3 and remediateLastFailure: true once a revision using
-    # oncall-secrets has deployed.
-    remediation:
-      retries: 0
-      remediateLastFailure: false
+    # Retry failed upgrades instead of rolling back: Helm revisions from before
+    # oncall-secrets use different encryption keys.
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
   rollback:
     cleanupOnFail: true
     force: true
