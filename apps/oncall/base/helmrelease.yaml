@@ -222,7 +222,7 @@ spec:
       image:
         registry: docker.io
         repository: redis
-        tag: "8.6.10"
+        tag: "8.12.2"
       architecture: standalone
       auth:
         enabled: true
