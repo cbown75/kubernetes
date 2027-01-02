@@ -23,7 +23,9 @@ spec:
     remediation:
       retries: 3
   upgrade:
-    cleanupOnFail: true
+    # With no rollback, cleanup would delete resources the failed upgrade created
+    # while the updated workloads still reference them.
+    cleanupOnFail: false
     # Retry failed upgrades instead of rolling back: Helm revisions from before
     # oncall-secrets use different encryption keys.
     strategy:
