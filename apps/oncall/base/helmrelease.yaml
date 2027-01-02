@@ -12,7 +12,7 @@ spec:
   chart:
     spec:
       chart: oncall
-      version: ">=1.0.0"
+      version: "1.16.5"
       sourceRef:
         kind: HelmRepository
         name: grafana
@@ -24,9 +24,12 @@ spec:
       retries: 3
   upgrade:
     cleanupOnFail: true
+    # No automatic rollback while the previous Helm revision still uses chart-generated
+    # keys. Restore retries: 3 and remediateLastFailure: true once a revision using
+    # oncall-secrets has deployed.
     remediation:
-      retries: 3
-      remediateLastFailure: true
+      retries: 0
+      remediateLastFailure: false
   rollback:
     cleanupOnFail: true
     force: true
@@ -70,6 +73,12 @@ spec:
 
     # OnCall engine configuration
     oncall:
+      # Without an existing Secret the chart generates new keys on every Helm upgrade,
+      # and data encrypted under the previous MIRAGE_SECRET_KEY can no longer be read.
+      secrets:
+        existingSecret: oncall-secrets
+        secretKey: SECRET_KEY
+        mirageSecretKey: MIRAGE_SECRET_KEY
       replicaCount: 1
       resources:
         requests:
