@@ -51,7 +51,7 @@ spec:
                 template:
                   metadata:
                     annotations:
-                      home.cwbtech.net/istio-proxy-rev: "1.29.10"
+                      home.cwbtech.net/istio-proxy-rev: "1.30.10"
           - target:
               kind: StatefulSet
             patch: |
@@ -63,7 +63,7 @@ spec:
                 template:
                   metadata:
                     annotations:
-                      home.cwbtech.net/istio-proxy-rev: "1.29.10"
+                      home.cwbtech.net/istio-proxy-rev: "1.30.10"
   values:
     # Base URL configuration - will be patched by overlay
     base_url: oncall.home.cwbtech.net
