@@ -32,7 +32,7 @@ spec:
   chart:
     spec:
       chart: base
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
@@ -56,7 +56,7 @@ spec:
   chart:
     spec:
       chart: cni
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
@@ -105,7 +105,7 @@ spec:
   chart:
     spec:
       chart: istiod
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
@@ -151,7 +151,7 @@ spec:
   chart:
     spec:
       chart: gateway
-      version: "1.27.9"
+      version: "1.28.10"
       sourceRef:
         kind: HelmRepository
         name: istio
